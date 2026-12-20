@@ -16,9 +16,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
-import com.bspblueprint.swiftget.data.Links
-import com.bspblueprint.swiftget.ui.theme.Palette
-import com.bspblueprint.swiftget.ui.theme.typeColor
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -62,6 +59,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -72,6 +70,8 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.bspblueprint.swiftget.ui.theme.ShardlyColors
+import com.bspblueprint.swiftget.ui.theme.Space
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +92,6 @@ import com.bspblueprint.swiftget.data.DownloadItem
 import com.bspblueprint.swiftget.data.Kind
 import com.bspblueprint.swiftget.data.Live
 import com.bspblueprint.swiftget.data.Status
-import com.bspblueprint.swiftget.ui.theme.Dial
 
 fun iconFor(item: DownloadItem): ImageVector {
     if (item.kind == Kind.TORRENT) return Icons.Filled.Hub
@@ -137,29 +136,30 @@ fun DownloadCard(
     onAction: (EntryAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tint = typeColor(if (item.kind == Kind.TORRENT) "Torrents" else Links.category(item.fileName, item.mimeType))
+    val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 8.dp, bottomEnd = 22.dp, bottomStart = 8.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        shape = MaterialTheme.shapes.medium,
+        color = scheme.surfaceContainerLow,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = Space.l, end = Space.xs, top = Space.m, bottom = Space.m)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ShardTile(iconFor(item), tint)
-                Spacer(Modifier.width(14.dp))
+                FileTile(iconFor(item), item.status)
+                Spacer(Modifier.width(Space.m))
                 Column(Modifier.weight(1f)) {
                     Text(
                         item.fileName.ifBlank { item.url },
                         style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         statusLine(item, live),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (item.status == Status.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (item.status == Status.FAILED) scheme.error else scheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -167,31 +167,33 @@ fun DownloadCard(
                 if (item.status != Status.DONE && item.size > 0) {
                     Text(
                         Format.percent(item.progress),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (item.status == Status.RUNNING) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (item.status == Status.RUNNING) scheme.primary else scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = Space.s),
                     )
                 }
                 when (item.status) {
-                    Status.RUNNING, Status.QUEUED -> IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "Pause") }
-                    Status.PAUSED -> IconButton(onClick = onResume) { Icon(Icons.Filled.PlayArrow, "Resume") }
-                    Status.FAILED -> IconButton(onClick = onResume) { Icon(Icons.Filled.Refresh, "Try again") }
-                    Status.DONE -> if (item.target != null) IconButton(onClick = onOpen) { Icon(Icons.Filled.OpenInNew, "Open") }
+                    Status.RUNNING, Status.QUEUED -> IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "Pause", tint = scheme.onSurfaceVariant) }
+                    Status.PAUSED -> IconButton(onClick = onResume) { Icon(Icons.Filled.PlayArrow, "Resume", tint = scheme.primary) }
+                    Status.FAILED -> IconButton(onClick = onResume) { Icon(Icons.Filled.Refresh, "Try again", tint = scheme.primary) }
+                    Status.DONE -> if (item.target != null) IconButton(onClick = onOpen) { Icon(Icons.Filled.OpenInNew, "Open", tint = scheme.onSurfaceVariant) }
                 }
                 EntryMenu(item, onAction)
             }
             if (item.status != Status.DONE) {
-                Column(Modifier.padding(start = 2.dp, end = 10.dp, top = 10.dp)) {
+                // Lined up with the file name, under the tile.
+                Column(Modifier.padding(start = 40.dp + Space.m, end = Space.m, top = Space.s)) {
+                    val running = item.status == Status.RUNNING
                     if (item.kind == Kind.HTTP && item.parts.size > 1) SplitBar(item, live)
-                    else ProgressBar(item.progress, indeterminate = item.status == Status.RUNNING && item.size <= 0, running = item.status == Status.RUNNING)
+                    else ProgressBar(item.progress, indeterminate = running && item.size <= 0, active = running)
                     val extra = when {
-                        item.kind == Kind.HTTP && item.parts.size > 1 -> "${item.parts.size} shards"
-                        item.kind == Kind.TORRENT && item.status == Status.RUNNING -> "${item.peers} peers · ${item.seeds} seeds"
+                        item.kind == Kind.HTTP && item.parts.size > 1 -> "${item.parts.size} parts"
+                        item.kind == Kind.TORRENT && running -> "${item.peers} peers · ${item.seeds} seeds"
                         else -> null
                     }
                     extra?.let {
-                        Spacer(Modifier.height(6.dp))
-                        Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(Space.xs))
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     }
                 }
             }
@@ -199,159 +201,148 @@ fun DownloadCard(
     }
 }
 
-/** The file-type icon on a tilted square ("shard tile") in the type's colour. */
+/**
+ * The file-type icon on a rounded square. Its colour says the state, not the file type:
+ * blue while downloading, green when finished, red when stopped by an error, grey otherwise.
+ */
 @Composable
-fun ShardTile(icon: ImageVector, tint: Color) {
-    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(34.dp).rotate(45f).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha = 0.18f)))
-        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+fun FileTile(icon: ImageVector, status: Status) {
+    val scheme = MaterialTheme.colorScheme
+    val extra = ShardlyColors.extra
+    val (bg, fg) = when (status) {
+        Status.RUNNING -> scheme.primaryContainer to scheme.onPrimaryContainer
+        Status.DONE -> extra.successContainer to extra.onSuccessContainer
+        Status.FAILED -> scheme.errorContainer to scheme.onErrorContainer
+        else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+    }
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(bg), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(22.dp))
     }
 }
 
-/** One slanted shard per part, like pieces fitting together; a bright band runs over active ones. */
-private fun DrawScope.shards(
-    starts: List<Float>, widths: List<Float>, fills: List<Float>,
-    track: Color, colors: List<Color>, sheen: Float?,
-) {
+private val BarHeight = 6.dp
+
+/** Rounded bars on a track, one per part, with a small gap between parts. */
+private fun DrawScope.bars(starts: List<Float>, widths: List<Float>, fills: List<Float>, track: Color, fill: Color) {
     val h = size.height
-    val skew = h * 0.9f
-    val gap = 3f
+    val r = CornerRadius(h / 2, h / 2)
+    val gap = if (starts.size > 1) 2.dp.toPx() else 0f
     starts.indices.forEach { i ->
         val x0 = starts[i] * size.width + (if (i == 0) 0f else gap / 2)
         val x1 = (starts[i] + widths[i]) * size.width - (if (i == starts.lastIndex) 0f else gap / 2)
         if (x1 <= x0) return@forEach
-        val shape = Path().apply {
-            moveTo(x0 + (if (i == 0) 0f else skew), 0f)
-            lineTo(x1, 0f)
-            lineTo(x1 - (if (i == starts.lastIndex) 0f else skew), h)
-            lineTo(x0, h)
-            close()
-        }
-        clipPath(shape) {
-            drawRect(track)
-            val fw = (x1 - x0) * fills[i].coerceIn(0f, 1f)
-            if (fw > 0) {
-                drawRect(colors[i % colors.size], topLeft = Offset(x0, 0f), size = Size(fw + skew * fills[i], h))
-                if (sheen != null && fills[i] < 1f) {
-                    val sx = x0 + (fw + skew) * sheen
-                    drawRect(
-                        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.45f), Color.Transparent), startX = sx - 40f, endX = sx + 40f),
-                        topLeft = Offset(sx - 40f, 0f), size = Size(80f, h),
-                    )
-                }
-            }
-        }
+        drawRoundRect(track, topLeft = Offset(x0, 0f), size = Size(x1 - x0, h), cornerRadius = r)
+        val fw = (x1 - x0) * fills[i].coerceIn(0f, 1f)
+        if (fw > 0f) drawRoundRect(fill, topLeft = Offset(x0, 0f), size = Size(maxOf(fw, h), h), cornerRadius = r)
     }
 }
 
 @Composable
-private fun sheen(running: Boolean): Float? {
-    if (!running) return null
-    val t = rememberInfiniteTransition(label = "sheen")
-    val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "sheen")
-    return v
-}
-
-@Composable
-fun ProgressBar(progress: Float, indeterminate: Boolean = false, running: Boolean = false) {
-    val p by animateFloatAsState(if (indeterminate) 0.3f else progress, label = "progress")
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val fill = MaterialTheme.colorScheme.secondary
-    val s = sheen(running)
-    Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-        shards(listOf(0f), listOf(1f), listOf(p), track, listOf(fill), s)
+fun ProgressBar(progress: Float, indeterminate: Boolean = false, active: Boolean = true) {
+    if (indeterminate) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().height(BarHeight).clip(RoundedCornerShape(50)), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+        return
     }
+    val p by animateFloatAsState(progress, label = "progress")
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val fill = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    Canvas(Modifier.fillMaxWidth().height(BarHeight)) { bars(listOf(0f), listOf(1f), listOf(p), track, fill) }
 }
 
-/** The download as one bar cut into its parts, each a shard filling as its connection saves bytes. */
+/** The download as one bar cut into its parts, each filling as its connection saves bytes. */
 @Composable
-fun SplitBar(item: DownloadItem, live: Live?, height: Float = 12f) {
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val colors = listOf(Palette.ember, Palette.mint, Palette.gold, Palette.sky)
+fun SplitBar(item: DownloadItem, live: Live?) {
+    val total = item.size.takeIf { it > 0 } ?: return ProgressBar(item.progress, active = item.status == Status.RUNNING)
     val parts = item.parts
-    val total = item.size.takeIf { it > 0 } ?: return ProgressBar(item.progress)
     val done = live?.partDone?.takeIf { it.size == parts.size }
-    val s = sheen(item.status == Status.RUNNING)
-    Canvas(Modifier.fillMaxWidth().height(height.dp)) {
-        shards(
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val fill = if (item.status == Status.RUNNING) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    Canvas(Modifier.fillMaxWidth().height(BarHeight)) {
+        bars(
             starts = parts.map { it.start.toFloat() / total },
             widths = parts.map { it.length.toFloat() / total },
             fills = parts.mapIndexed { i, p -> (done?.getOrNull(i) ?: p.done).toFloat() / p.length.coerceAtLeast(1) },
-            track = track, colors = colors, sheen = s,
+            track = track, fill = fill,
         )
     }
 }
 
 /**
- * The add button: a diamond that opens a fan of ways in (labels beside small diamonds), the
- * same choices as the design Karuna sent, in this app's own look.
+ * The add button (Material speed dial): tap it for the four ways in, the same choices as the
+ * design Karuna sent. The list dims the screen behind it; tap outside to close.
  */
 @Composable
-fun SpeedDial(modifier: Modifier, onTextFile: () -> Unit, onClipboard: () -> Unit, onLink: () -> Unit, onTorrent: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val turn by animateFloatAsState(if (open) 90f else 0f, animationSpec = spring(dampingRatio = 0.55f), label = "turn")
+fun SpeedDial(
+    modifier: Modifier,
+    onTextFile: () -> Unit,
+    onClipboard: () -> Unit,
+    onLink: () -> Unit,
+    onTorrent: () -> Unit,
+    startOpen: Boolean = false,
+) {
+    var open by remember { mutableStateOf(startOpen) }
+    val turn by animateFloatAsState(if (open) 45f else 0f, animationSpec = spring(dampingRatio = 0.8f), label = "turn")
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
             Box(
-                Modifier.fillMaxSize().background(Palette.night.copy(alpha = 0.55f))
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { open = false },
             )
         }
         Column(
-            modifier.navigationBarsPadding().padding(end = 22.dp, bottom = 22.dp).align(Alignment.BottomEnd),
+            modifier.navigationBarsPadding().padding(end = Space.l, bottom = Space.l).align(Alignment.BottomEnd),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
             val items = listOf(
-                Triple("Open .torrent file", Icons.AutoMirrored.Filled.NoteAdd, Dial.torrent) to onTorrent,
-                Triple("Import from text file", Icons.Filled.Description, Dial.textFile) to onTextFile,
-                Triple("From clipboard", Icons.Filled.ContentPasteGo, Dial.clipboard) to onClipboard,
-                Triple("Add link", Icons.Filled.AddLink, Dial.link) to onLink,
+                Triple("Open .torrent file", Icons.AutoMirrored.Filled.NoteAdd, onTorrent),
+                Triple("Import from text file", Icons.Filled.Description, onTextFile),
+                Triple("From clipboard", Icons.Filled.ContentPasteGo, onClipboard),
+                Triple("Add link", Icons.Filled.AddLink, onLink),
             )
-            items.forEachIndexed { i, (spec, action) ->
+            items.forEachIndexed { i, (label, icon, action) ->
                 AnimatedVisibility(
                     open,
-                    enter = fadeIn(tween(160, delayMillis = (items.size - 1 - i) * 40)) + slideInVertically(tween(220, delayMillis = (items.size - 1 - i) * 40)) { it / 2 },
-                    exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { it / 2 },
+                    enter = fadeIn(tween(150, delayMillis = (items.size - 1 - i) * 30)) + slideInVertically(tween(200, delayMillis = (items.size - 1 - i) * 30)) { it / 3 },
+                    exit = fadeOut(tween(100)) + slideOutVertically(tween(150)) { it / 3 },
                 ) {
-                    DialItem(spec.first, spec.second, spec.third) { open = false; action() }
+                    DialItem(label, icon) { open = false; action() }
                 }
             }
-            Box(
-                Modifier.size(64.dp)
-                    .rotate(45f + turn)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Brush.linearGradient(listOf(Palette.ember, Color(0xFFFF8F5A))))
-                    .clickable { open = !open },
-                contentAlignment = Alignment.Center,
+            FloatingActionButton(
+                onClick = { open = !open },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
-                Icon(Icons.Filled.Add, if (open) "Close" else "Add download", tint = Color.White, modifier = Modifier.size(30.dp).rotate(-45f))
+                Icon(Icons.Filled.Add, if (open) "Close" else "Add download", modifier = Modifier.rotate(turn))
             }
         }
     }
 }
 
 @Composable
-private fun DialItem(label: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
+private fun DialItem(label: String, icon: ImageVector, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 4.dp, topEnd = 4.dp, bottomEnd = 14.dp),
-            shadowElevation = 4.dp,
             onClick = onClick,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.small,
+            shadowElevation = 2.dp,
         ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).rotate(45f).background(color))
-                Spacer(Modifier.width(10.dp))
-                Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
-            }
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = Space.m, vertical = Space.s),
+            )
         }
-        Spacer(Modifier.width(16.dp))
-        Box(
-            Modifier.size(46.dp).rotate(45f).clip(RoundedCornerShape(13.dp)).background(color).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, label, tint = Color.White, modifier = Modifier.rotate(-45f)) }
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(Space.l))
+        SmallFloatingActionButton(
+            onClick = onClick,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(end = Space.xs),
+        ) { Icon(icon, label) }
     }
 }
 

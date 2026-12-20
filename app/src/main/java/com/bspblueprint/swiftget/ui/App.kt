@@ -19,7 +19,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import com.bspblueprint.swiftget.data.DownloadItem
-import com.bspblueprint.swiftget.ui.theme.Palette
+import com.bspblueprint.swiftget.ui.theme.Space
+import com.bspblueprint.swiftget.data.Live
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ClearAll
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,87 +97,32 @@ fun App(vm: MainViewModel) {
 
     if (ui.showSettings) {
         BackHandler { vm.showSettings(false) }
-        SettingsScreen(vm, ui, settings, onClose = { vm.showSettings(false) })
+        SettingsScreen(ui, settings, vm.settingsActions(), onClose = { vm.showSettings(false) })
         return
     }
 
-    val shown = items.filter {
-        when (ui.filter) {
-            Filter.ALL -> true
-            Filter.ACTIVE -> it.status == Status.RUNNING || it.status == Status.QUEUED || it.status == Status.PAUSED
-            Filter.DONE -> it.status == Status.DONE
-            Filter.FAILED -> it.status == Status.FAILED
-        }
-    }
-    val totalSpeed = items.filter { it.status == Status.RUNNING }.sumOf { live[it.id]?.speed ?: 0L }
-    val running = items.count { it.status == Status.RUNNING }
-    var menu by remember { mutableStateOf(false) }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(14.dp).rotate(45f).background(Palette.ember))
-                        Spacer(Modifier.width(12.dp))
-                        Text(Brand.NAME, style = MaterialTheme.typography.headlineSmall)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { vm.showSettings(true) }) { Icon(Icons.Filled.Settings, "Settings") }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Pause all") }, onClick = { menu = false; vm.pauseAll() })
-                            DropdownMenuItem(text = { Text("Resume all") }, onClick = { menu = false; vm.resumeAll() })
-                            DropdownMenuItem(text = { Text("Clear finished from list") }, onClick = { menu = false; vm.clearFinished() })
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
+    HomeScreen(
+        items = items,
+        live = live,
+        filter = ui.filter,
+        onFilter = vm::setFilter,
+        onSettings = { vm.showSettings(true) },
+        onPauseAll = vm::pauseAll,
+        onResumeAll = vm::resumeAll,
+        onClearFinished = vm::clearFinished,
+        onCard = { vm.showDetails(it.id) },
+        onPause = { vm.pause(it.id) },
+        onResume = { vm.resume(it.id) },
+        onOpen = { item ->
+            vm.openIntent(item)?.let { runCatching { context.startActivity(it) }.onFailure { vm.say("No app on this phone opens this kind of file") } }
         },
-        snackbarHost = { SnackbarHost(snack) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            Column(Modifier.fillMaxSize()) {
-                Dashboard(items = items, speed = totalSpeed, running = running)
-                SegmentedFilter(ui.filter, items, vm::setFilter)
-                if (shown.isEmpty()) {
-                    Empty(ui.filter, Modifier.weight(1f))
-                } else {
-                    LazyColumn(
-                        Modifier.weight(1f),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(shown, key = { it.id }) { item ->
-                            DownloadCard(
-                                modifier = Modifier.animateItem(),
-                                item = item,
-                                live = live[item.id],
-                                onClick = { vm.showDetails(item.id) },
-                                onPause = { vm.pause(item.id) },
-                                onResume = { vm.resume(item.id) },
-                                onOpen = {
-                                    vm.openIntent(item)?.let { runCatching { context.startActivity(it) }.onFailure { vm.say("No app on this phone opens this kind of file") } }
-                                },
-                                onAction = { action -> runEntryAction(action, item, vm, context) },
-                            )
-                        }
-                    }
-                }
-            }
-            SpeedDial(
-                modifier = Modifier.align(Alignment.BottomEnd),
-                onTextFile = { pickText.launch(arrayOf("text/*")) },
-                onClipboard = { vm.fromClipboard() },
-                onLink = { vm.openAddLink("") },
-                onTorrent = { pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) },
-            )
-        }
-    }
+        onAction = { action, item -> runEntryAction(action, item, vm, context) },
+        onTextFile = { pickText.launch(arrayOf("text/*")) },
+        onClipboard = { vm.fromClipboard() },
+        onLink = { vm.openAddLink("") },
+        onTorrent = { pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream")) },
+        snackbar = { SnackbarHost(snack) },
+    )
 
     ui.addLink?.let { text ->
         DownloadDialog(initial = text, settings = settings, vm = vm, onDismiss = vm::closeAdd, initialName = ui.addName)
@@ -186,88 +143,190 @@ fun App(vm: MainViewModel) {
     }
 }
 
-/** A dark panel at the top: speed right now, and how many are running, waiting and done. */
+/** The main screen, drawn from plain values so it can also be previewed. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Dashboard(items: List<DownloadItem>, speed: Long, running: Int) {
+fun HomeScreen(
+    items: List<DownloadItem>,
+    live: Map<Long, Live>,
+    filter: Filter,
+    onFilter: (Filter) -> Unit,
+    onSettings: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onClearFinished: () -> Unit,
+    onCard: (DownloadItem) -> Unit,
+    onPause: (DownloadItem) -> Unit,
+    onResume: (DownloadItem) -> Unit,
+    onOpen: (DownloadItem) -> Unit,
+    onAction: (EntryAction, DownloadItem) -> Unit,
+    onTextFile: () -> Unit,
+    onClipboard: () -> Unit,
+    onLink: () -> Unit,
+    onTorrent: () -> Unit,
+    snackbar: @Composable () -> Unit = {},
+    dialOpen: Boolean = false,
+) {
+    val shown = items.filter { filter.matches(it.status) }
+    val speed = items.filter { it.status == Status.RUNNING }.sumOf { live[it.id]?.speed ?: 0L }
+    var menu by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AppMark(28.dp)
+                        Spacer(Modifier.width(Space.m))
+                        Text(Brand.NAME, style = MaterialTheme.typography.titleLarge)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Pause all") }, leadingIcon = { Icon(Icons.Outlined.PauseCircle, null) }, onClick = { menu = false; onPauseAll() })
+                            DropdownMenuItem(text = { Text("Resume all") }, leadingIcon = { Icon(Icons.Outlined.PlayCircle, null) }, onClick = { menu = false; onResumeAll() })
+                            DropdownMenuItem(text = { Text("Clear finished from list") }, leadingIcon = { Icon(Icons.Outlined.ClearAll, null) }, onClick = { menu = false; onClearFinished() })
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+        },
+        snackbarHost = snackbar,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            Column(Modifier.fillMaxSize()) {
+                Summary(items = items, speed = speed)
+                FilterRow(filter, items, onFilter)
+                if (shown.isEmpty()) {
+                    Empty(filter, Modifier.weight(1f))
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        contentPadding = PaddingValues(start = Space.l, end = Space.l, top = Space.xs, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        items(shown, key = { it.id }) { item ->
+                            DownloadCard(
+                                modifier = Modifier.animateItem(),
+                                item = item,
+                                live = live[item.id],
+                                onClick = { onCard(item) },
+                                onPause = { onPause(item) },
+                                onResume = { onResume(item) },
+                                onOpen = { onOpen(item) },
+                                onAction = { action -> onAction(action, item) },
+                            )
+                        }
+                    }
+                }
+            }
+            SpeedDial(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                onTextFile = onTextFile,
+                onClipboard = onClipboard,
+                onLink = onLink,
+                onTorrent = onTorrent,
+                startOpen = dialOpen,
+            )
+        }
+    }
+}
+
+fun Filter.matches(status: Status): Boolean = when (this) {
+    Filter.ALL -> true
+    Filter.ACTIVE -> status == Status.RUNNING || status == Status.QUEUED || status == Status.PAUSED
+    Filter.DONE -> status == Status.DONE
+    Filter.FAILED -> status == Status.FAILED
+}
+
+/** Total speed now, and how many downloads are active, waiting and finished. */
+@Composable
+private fun Summary(items: List<DownloadItem>, speed: Long) {
+    val running = items.count { it.status == Status.RUNNING }
     val waiting = items.count { it.status == Status.QUEUED || it.status == Status.PAUSED }
     val done = items.count { it.status == Status.DONE }
     val animated by animateFloatAsState(speed.toFloat(), animationSpec = tween(600), label = "speed")
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 10.dp, bottomEnd = 28.dp, bottomStart = 10.dp))
-            .background(Brush.linearGradient(listOf(Palette.ink, Palette.inkSoft))),
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = scheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
     ) {
-        // Decorative shards in the corner.
-        Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            drawPath(Path().apply { moveTo(w * 0.72f, 0f); lineTo(w * 0.86f, 0f); lineTo(w * 0.70f, h); lineTo(w * 0.56f, h); close() }, Palette.ember.copy(alpha = 0.16f))
-            drawPath(Path().apply { moveTo(w * 0.90f, 0f); lineTo(w, 0f); lineTo(w, h * 0.35f); lineTo(w * 0.82f, h); lineTo(w * 0.74f, h); close() }, Palette.mint.copy(alpha = 0.14f))
-        }
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Text(if (running > 0) "DOWNLOADING NOW" else "ALL QUIET", style = MaterialTheme.typography.labelSmall, color = Palette.emberSoft)
-            Text(
-                if (running > 0) Format.speed(animated.toLong()) else "Ready",
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Stat("$running", "running", Palette.ember)
-                Stat("$waiting", "waiting", Palette.gold)
-                Stat("$done", "done", Palette.mint)
+        Column(Modifier.padding(Space.l)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (running > 0) "Downloading" else "No active downloads",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Text(
+                        if (running > 0) Format.speed(animated.toLong()) else "Ready",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onSurface,
+                    )
+                }
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(if (running > 0) scheme.primaryContainer else scheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Speed, null,
+                        tint = if (running > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = Space.m), color = scheme.outlineVariant)
+            Row {
+                Stat("$running", "Active", Modifier.weight(1f))
+                Stat("$waiting", "Waiting", Modifier.weight(1f))
+                Stat("$done", "Finished", Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun Stat(value: String, label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).rotate(45f).background(color))
-        Spacer(Modifier.width(7.dp))
-        Text(value, style = MaterialTheme.typography.titleSmall, color = Color.White)
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
+private fun Stat(value: String, label: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** All / Active / Finished / Stopped, as one pill with a sliding highlight. */
+/** All / Active / Finished / Stopped, as filter chips with counts. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SegmentedFilter(selected: Filter, items: List<DownloadItem>, onPick: (Filter) -> Unit) {
+private fun FilterRow(selected: Filter, items: List<DownloadItem>, onPick: (Filter) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.s),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         Filter.entries.forEach { f ->
-            val n = when (f) {
-                Filter.ALL -> items.size
-                Filter.ACTIVE -> items.count { it.status == Status.RUNNING || it.status == Status.QUEUED || it.status == Status.PAUSED }
-                Filter.DONE -> items.count { it.status == Status.DONE }
-                Filter.FAILED -> items.count { it.status == Status.FAILED }
-            }
-            val on = f == selected
-            val bg by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tab")
-            val fg by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "tabText")
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(bg).clickable { onPick(f) }.padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("${f.label} $n", style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
-            }
+            val n = items.count { f.matches(it.status) }
+            FilterChip(
+                selected = f == selected,
+                onClick = { onPick(f) },
+                label = { Text("${f.label} · $n") },
+                leadingIcon = if (f == selected) { { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } } else null,
+            )
         }
     }
 }
 
 @Composable
 private fun Empty(filter: Filter, modifier: Modifier) {
-    Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Canvas(Modifier.size(72.dp)) {
-            val w = size.width
-            drawPath(Path().apply { moveTo(w * 0.18f, w * 0.12f); lineTo(w * 0.40f, w * 0.12f); lineTo(w * 0.56f, w * 0.62f); lineTo(w * 0.46f, w * 0.86f); close() }, Palette.ember)
-            drawPath(Path().apply { moveTo(w * 0.82f, w * 0.12f); lineTo(w * 0.60f, w * 0.12f); lineTo(w * 0.44f, w * 0.62f); lineTo(w * 0.54f, w * 0.86f); close() }, Palette.mint)
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(72.dp).clip(CircleShape).background(scheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.FileDownload, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Space.l))
         Text(
             when (filter) {
                 Filter.ALL -> "No downloads yet"
@@ -276,13 +335,14 @@ private fun Empty(filter: Filter, modifier: Modifier) {
                 Filter.FAILED -> "Nothing stopped with an error"
             },
             style = MaterialTheme.typography.titleMedium,
+            color = scheme.onSurface,
         )
         if (filter == Filter.ALL) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Space.s))
             Text(
                 "Tap + to add a link, paste links from the clipboard, import a text file of links, or open a .torrent file. You can also share a link to ${Brand.NAME} from any app.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         }

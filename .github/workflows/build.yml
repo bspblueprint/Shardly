@@ -59,8 +59,9 @@ jobs:
           else
             echo "No permanent key yet: this build uses a throwaway key"
           fi
-      - name: Unit tests
-        run: gradle testReleaseUnitTest --stacktrace
+      # Unit tests, plus screenshot tests that draw the main screens to app/build/screenshots.
+      - name: Tests and screenshots
+        run: gradle testDebugUnitTest --stacktrace
       - name: Build APK
         run: gradle assembleRelease --stacktrace
       # Shows which key signed the APK (the certificate's public fingerprint, not the key).
@@ -94,3 +95,21 @@ jobs:
           { git log -1 --pretty=%s; echo; echo "signing: $SIGN"; grep "SHA-256" "$RUNNER_TEMP/cert.txt" | head -1 | sed 's/^.*SHA-256 digest: /certificate SHA-256: /'; } > "$RUNNER_TEMP/notes.md"
           gh release create "v$V" "$RUNNER_TEMP/Shardly-$V.apk" \
             --title "Shardly $V" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA" --latest
+      # Puts the screenshots on the "screenshots" branch, so the design can be seen on GitHub.
+      - name: Publish screenshots
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/shots"
+          cp app/build/screenshots/*.png "$RUNNER_TEMP/shots/"
+          cd "$RUNNER_TEMP/shots"
+          echo "Screens from build ${GITHUB_RUN_NUMBER} (${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). Sample downloads only." > README.md
+          git init -q -b screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Screenshots from build ${GITHUB_RUN_NUMBER}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots

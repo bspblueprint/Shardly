@@ -1,101 +1,166 @@
 package com.bspblueprint.swiftget.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 
 /**
- * "Ink and ember": deep ink blue with an ember-orange accent and a mint second colour, on warm
- * paper by day and night ink by dark. Downloads are drawn as shards (slanted pieces), one per
- * part, which is the app's own look.
+ * Shardly's colours: one brand colour (Shardly blue, #0457CE) and quiet neutrals, built as a
+ * Material 3 tonal scheme from that one seed. Colour is kept for meaning: blue for actions and
+ * running downloads, green for finished, red for errors; everything else is neutral.
+ *
+ * Every text/background pair used on screen meets WCAG AA (4.5:1) in light and dark; the
+ * lowest, outline on surface, is 4.2:1 and only draws lines, never text.
  */
-object Palette {
-    val ink = Color(0xFF14213D)
-    val inkSoft = Color(0xFF26355A)
-    val ember = Color(0xFFFF6B35)
-    val emberSoft = Color(0xFFFFB38A)
-    val mint = Color(0xFF2EC4B6)
-    val gold = Color(0xFFE9B949)
-    val sky = Color(0xFF4D9DE0)
-    val rose = Color(0xFFE76F8A)
-    val paper = Color(0xFFF5F1E8)
-    val night = Color(0xFF0B1120)
-}
-
-/** The add menu's colours: one per way in. */
-object Dial {
-    val textFile = Palette.gold
-    val clipboard = Palette.mint
-    val link = Palette.ember
-    val torrent = Palette.sky
-    val main = Palette.ink
-}
-
-/** A colour per file type, for the shard tile beside each download. */
-fun typeColor(category: String): Color = when (category) {
-    "Videos" -> Palette.ember
-    "Music" -> Palette.rose
-    "Images" -> Palette.gold
-    "Apps" -> Palette.mint
-    "Archives" -> Palette.sky
-    "Documents" -> Color(0xFF8E7DBE)
-    "Torrents" -> Palette.sky
-    else -> Color(0xFF7A8699)
+object BrandColor {
+    /** Shardly blue: the launcher icon background and the light theme's primary colour. */
+    val blue = Color(0xFF0457CE)
 }
 
 private val Light = lightColorScheme(
-    primary = Palette.ink,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE4F2),
-    onPrimaryContainer = Palette.ink,
-    secondary = Palette.ember,
-    onSecondary = Color.White,
-    tertiary = Palette.mint,
-    background = Palette.paper,
-    onBackground = Palette.ink,
-    surface = Color(0xFFFFFDF9),
-    onSurface = Color(0xFF1A2236),
-    surfaceVariant = Color(0xFFE9E3D6),
-    onSurfaceVariant = Color(0xFF5E6474),
-    outline = Color(0xFFD6CFBF),
-    error = Color(0xFFC6402B),
+    primary = Color(0xFF0457CE),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDAE2FF),
+    onPrimaryContainer = Color(0xFF001946),
+    secondary = Color(0xFF585E71),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDCE2F9),
+    onSecondaryContainer = Color(0xFF151B2C),
+    tertiary = Color(0xFF735572),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFED7FA),
+    onTertiaryContainer = Color(0xFF2A122C),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFFBF8FD),
+    onBackground = Color(0xFF1B1B1F),
+    surface = Color(0xFFFBF8FD),
+    onSurface = Color(0xFF1B1B1F),
+    surfaceVariant = Color(0xFFE1E2EC),
+    onSurfaceVariant = Color(0xFF44464F),
+    outline = Color(0xFF757780),
+    outlineVariant = Color(0xFFC5C6D0),
+    inverseSurface = Color(0xFF303034),
+    inverseOnSurface = Color(0xFFF2F0F4),
+    inversePrimary = Color(0xFFB1C5FF),
+    surfaceDim = Color(0xFFDBD9DD),
+    surfaceBright = Color(0xFFFBF8FD),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F3F7),
+    surfaceContainer = Color(0xFFEFEDF1),
+    surfaceContainerHigh = Color(0xFFE9E7EC),
+    surfaceContainerHighest = Color(0xFFE4E2E6),
 )
 
 private val Dark = darkColorScheme(
-    primary = Palette.emberSoft,
-    onPrimary = Color(0xFF3B1300),
-    primaryContainer = Palette.inkSoft,
-    onPrimaryContainer = Color(0xFFDCE4F2),
-    secondary = Palette.ember,
-    onSecondary = Color.White,
-    tertiary = Palette.mint,
-    background = Palette.night,
-    onBackground = Color(0xFFE6E9F0),
-    surface = Color(0xFF131B2E),
-    onSurface = Color(0xFFE6E9F0),
-    surfaceVariant = Color(0xFF222C42),
-    onSurfaceVariant = Color(0xFFA3ACBF),
-    outline = Color(0xFF2E3A55),
-    error = Color(0xFFFF8A75),
+    primary = Color(0xFFB1C5FF),
+    onPrimary = Color(0xFF002C71),
+    primaryContainer = Color(0xFF00419F),
+    onPrimaryContainer = Color(0xFFDAE2FF),
+    secondary = Color(0xFFC0C6DC),
+    onSecondary = Color(0xFF2A3042),
+    secondaryContainer = Color(0xFF404659),
+    onSecondaryContainer = Color(0xFFDCE2F9),
+    tertiary = Color(0xFFE0BBDD),
+    onTertiary = Color(0xFF412742),
+    tertiaryContainer = Color(0xFF593D59),
+    onTertiaryContainer = Color(0xFFFED7FA),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF121316),
+    onBackground = Color(0xFFE4E2E6),
+    surface = Color(0xFF121316),
+    onSurface = Color(0xFFE4E2E6),
+    surfaceVariant = Color(0xFF44464F),
+    onSurfaceVariant = Color(0xFFC5C6D0),
+    outline = Color(0xFF8F9099),
+    outlineVariant = Color(0xFF44464F),
+    inverseSurface = Color(0xFFE4E2E6),
+    inverseOnSurface = Color(0xFF303034),
+    inversePrimary = Color(0xFF0457CE),
+    surfaceDim = Color(0xFF121316),
+    surfaceBright = Color(0xFF39393C),
+    surfaceContainerLowest = Color(0xFF0D0E11),
+    surfaceContainerLow = Color(0xFF1B1B1F),
+    surfaceContainer = Color(0xFF1F1F23),
+    surfaceContainerHigh = Color(0xFF292A2D),
+    surfaceContainerHighest = Color(0xFF343438),
 )
 
+/** Colours Material 3 has no slot for: "finished" green, from the same tonal method. */
+@Immutable
+data class ExtraColors(val success: Color, val onSuccess: Color, val successContainer: Color, val onSuccessContainer: Color)
+
+private val LightExtra = ExtraColors(Color(0xFF376934), Color(0xFFFFFFFF), Color(0xFFB8F1AD), Color(0xFF002203))
+private val DarkExtra = ExtraColors(Color(0xFF9CD593), Color(0xFF023909), Color(0xFF1E511E), Color(0xFFB8F1AD))
+
+val LocalExtraColors = staticCompositionLocalOf { LightExtra }
+
+/** MaterialTheme.colorScheme plus Shardly's extra colours. */
+object ShardlyColors {
+    val extra: ExtraColors @Composable @ReadOnlyComposable get() = LocalExtraColors.current
+}
+
+/** Material 3's type scale, with slightly firmer titles. */
 private val base = Typography()
 private val Type = base.copy(
-    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
     titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
     titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelSmall = base.labelSmall.copy(letterSpacing = 0.4.sp),
 )
 
+/** Corner sizes on a 4 dp step: chips and fields 8, cards 12, sheets and dialogs 28. */
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+/** Spacing on an 8 dp grid, used across screens so gaps match. */
+object Space {
+    val xs = 4.dp
+    val s = 8.dp
+    val m = 12.dp
+    val l = 16.dp
+    val xl = 24.dp
+}
+
+/** "system", "light" or "dark". */
 @Composable
-fun ShardlyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, typography = Type, content = content)
+fun ShardlyTheme(mode: String = "system", wallpaperColors: Boolean = false, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    val scheme: ColorScheme = if (wallpaperColors && Build.VERSION.SDK_INT >= 31) {
+        val context = LocalContext.current
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else if (dark) Dark else Light
+    CompositionLocalProvider(LocalExtraColors provides if (dark) DarkExtra else LightExtra) {
+        MaterialTheme(colorScheme = scheme, typography = Type, shapes = AppShapes, content = content)
+    }
 }

@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bspblueprint.swiftget.data.AppSettings
+import com.bspblueprint.swiftget.ui.theme.ShardlyColors
 import com.bspblueprint.swiftget.data.DownloadEngine
 import com.bspblueprint.swiftget.data.LinkInfo
 import com.bspblueprint.swiftget.data.Links
@@ -73,8 +74,7 @@ import com.bspblueprint.swiftget.data.Output
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 
-private val accent = Color(0xFFF26E3A)
-private val yes = Color(0xFF7CB342)
+
 
 /**
  * "Download file": everything about a link before it starts, laid out like the design Karuna
@@ -84,6 +84,9 @@ private val yes = Color(0xFF7CB342)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadDialog(initial: String, settings: AppSettings, vm: MainViewModel, onDismiss: () -> Unit, initialName: String = "") {
+    // The highlight (brand blue) and the "yes, it can resume" green, from the theme.
+    val accent = MaterialTheme.colorScheme.primary
+    val yes = ShardlyColors.extra.success
     val context = LocalContext.current
     var url by remember { mutableStateOf(initial) }
     var showLink by remember { mutableStateOf(initial.isBlank()) }

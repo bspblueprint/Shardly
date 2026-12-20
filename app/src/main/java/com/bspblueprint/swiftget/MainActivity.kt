@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bspblueprint.swiftget.ui.App
 import com.bspblueprint.swiftget.ui.MainViewModel
 import com.bspblueprint.swiftget.ui.theme.ShardlyTheme
@@ -27,7 +29,10 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         if (savedInstanceState == null) vm.handleIntent(intent)
-        setContent { ShardlyTheme { App(vm) } }
+        setContent {
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            ShardlyTheme(mode = settings.theme, wallpaperColors = settings.wallpaperColors) { App(vm) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
