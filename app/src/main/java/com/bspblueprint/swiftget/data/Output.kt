@@ -184,6 +184,69 @@ class Output(private val context: Context) {
         return t
     }
 
+    /** Renames a finished file in place. Returns where it is now. */
+    fun rename(target: String, shownPath: String?, newName: String): Target {
+        val parentShown = shownPath?.substringBeforeLast('/', "")?.ifBlank { null }
+        return when {
+            isDocument(target) -> {
+                val uri = DocumentsContract.renameDocument(resolver, Uri.parse(target), newName)
+                    ?: throw IOException("Android couldn't rename the file")
+                val real = displayName(uri) ?: newName
+                Target(uri.toString(), real, listOfNotNull(parentShown, real).joinToString("/"))
+            }
+            target.startsWith("content://") -> {
+                val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+                if (resolver.update(Uri.parse(target), values, null, null) <= 0) throw IOException("Android couldn't rename the file")
+                val real = displayName(Uri.parse(target)) ?: newName
+                Target(target, real, listOfNotNull(parentShown, real).joinToString("/"))
+            }
+            else -> {
+                val f = File(target)
+                val to = File(f.parentFile, Links.unique(newName) { File(f.parentFile, it).exists() })
+                if (!f.renameTo(to)) throw IOException("Couldn't rename the file")
+                Target(to.absolutePath, to.name, to.absolutePath)
+            }
+        }
+    }
+
+    /** Copies a finished file into a folder the user picked. Returns the copy. */
+    fun copyTo(target: String, name: String, mime: String?, folder: String): Target {
+        val t = create(name, mime, folder)
+        val input = if (target.startsWith("content://")) resolver.openInputStream(Uri.parse(target)) else File(target).inputStream()
+        input?.use { inp ->
+            resolver.openOutputStream(Uri.parse(t.target), "w")?.use { out -> inp.copyTo(out, 256 * 1024) }
+                ?: throw IOException("Couldn't write the copy")
+        } ?: run { delete(t.target); throw IOException("Couldn't read the file") }
+        return t
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    /**
+     * Opens the folder that holds a file in the phone's Files app. Android has no single way to
+     * do this, so it tries the Files app's own folder address, then the Downloads screen.
+     */
+    fun folderIntents(target: String, shownPath: String?): List<Intent> {
+        val out = mutableListOf<Intent>()
+        val authority = "com.android.externalstorage.documents"
+        val parentId: String? = when {
+            isDocument(target) -> runCatching { DocumentsContract.getDocumentId(Uri.parse(target)).substringBeforeLast('/') }.getOrNull()
+            target.startsWith("content://") -> shownPath?.substringBeforeLast('/', "")?.ifBlank { null }?.let { "primary:$it" }
+            else -> null
+        }
+        if (parentId != null) {
+            val uri = DocumentsContract.buildDocumentUri(authority, parentId)
+            out += Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            out += Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/root")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        out += Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return out
+    }
+
     /** Free and total space on the phone's main storage, where downloads are saved. */
     fun storage(): Pair<Long, Long> = runCatching {
         val s = StatFs(Environment.getExternalStorageDirectory().path)

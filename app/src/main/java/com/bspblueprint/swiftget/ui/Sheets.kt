@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,13 +89,13 @@ fun AddManyDialog(links: List<String>, defaultParts: Int, onDismiss: () -> Unit,
 }
 
 /** Everything about one download, with its parts or files, and what you can do with it. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var confirmDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState())) {
+            Text("Properties", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(item.fileName.ifBlank { "Download" }, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -148,34 +150,15 @@ fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: 
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
                     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", item.url))
                     vm.say("Link copied")
                 }) { Text(if (item.kind == Kind.TORRENT && item.torrentFile != null) "Copy name" else "Copy link") }
-                if (item.status != Status.QUEUED) TextButton(onClick = { vm.restart(item.id) }) { Text("Start over") }
-                TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                if (item.status != Status.QUEUED) TextButton(onClick = { vm.redownload(item.id) }) { Text("Redownload") }
+                if (item.status == Status.DONE && item.target != null) TextButton(onClick = { vm.showFileOps(item.id) }) { Text("Copy/Move/Rename") }
+                TextButton(onClick = { vm.askRemove(item.id) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             }
         }
-    }
-    if (confirmDelete) {
-        var alsoFile by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this download?") },
-            text = {
-                Column {
-                    Text("It goes from the list." + if (item.status != Status.DONE) " The unfinished file is deleted too." else "")
-                    if (item.status == Status.DONE && item.target != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = alsoFile, onCheckedChange = { alsoFile = it })
-                            Text("Also delete the file from Download")
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; vm.remove(item.id, alsoFile) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-        )
     }
 }
