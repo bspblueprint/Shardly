@@ -96,6 +96,6 @@ private val Type = base.copy(
 )
 
 @Composable
-fun SwiftGetTheme(content: @Composable () -> Unit) {
+fun ShardlyTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, typography = Type, content = content)
 }

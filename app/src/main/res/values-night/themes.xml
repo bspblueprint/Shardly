@@ -1,8 +1,7 @@
 <resources>
-    <style name="Theme.SwiftGet" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Shardly" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">@color/night</item>
     </style>
-    <color name="night">#0B1120</color>
 </resources>

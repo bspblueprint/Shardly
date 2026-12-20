@@ -106,7 +106,7 @@ object Links {
         else -> null
     }
 
-    /** The type folder a file goes in, inside Download/SwiftGet. */
+    /** The type folder a file goes in, inside Download/Shardly. */
     fun category(name: String, mime: String?): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         val m = mime?.substringBefore(';')?.trim()?.lowercase().orEmpty()

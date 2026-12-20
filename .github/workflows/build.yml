@@ -44,15 +44,15 @@ jobs:
             keytool -J-Dkeystore.pkcs12.keyPbeIterationCount=600000 -J-Dkeystore.pkcs12.macIterationCount=600000 \
               -J-Dkeystore.pkcs12.certPbeIterationCount=600000 \
               -genkeypair -storetype PKCS12 -keystore "$K/release.p12" -alias swiftget \
-              -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=SwiftGet, O=bspblueprint" \
+              -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Shardly, O=bspblueprint" \
               -storepass:env KEYSTORE_PASSWORD -keypass:env KEYSTORE_PASSWORD
-            echo "SwiftGet's signing key, locked with the KEYSTORE_PASSWORD secret. Builds read it from here." > "$K/README.md"
+            echo "Shardly's signing key, locked with the KEYSTORE_PASSWORD secret. Builds read it from here." > "$K/README.md"
             cd "$K"
             git init -q -b signing-key
             git config user.name "github-actions[bot]"
             git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
             git add -A
-            git commit -qm "SwiftGet's permanent signing key (locked)"
+            git commit -qm "Shardly's permanent signing key (locked)"
             git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" signing-key
             echo "KEYSTORE_PATH=$K/release.p12" >> "$GITHUB_ENV"
             echo "Made the permanent signing key"
@@ -78,7 +78,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
         continue-on-error: true
         with:
-          name: swiftget-apk
+          name: shardly-apk
           path: app/build/outputs/apk/release/*.apk
           retention-days: 5
       # Each build of main becomes a GitHub Release, which the app's Settings › App updates reads.
@@ -90,7 +90,7 @@ jobs:
           set -e
           V="1.0.${GITHUB_RUN_NUMBER}"
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" "$RUNNER_TEMP/SwiftGet-$V.apk"
+          cp "$APK" "$RUNNER_TEMP/Shardly-$V.apk"
           { git log -1 --pretty=%s; echo; echo "signing: $SIGN"; grep "SHA-256" "$RUNNER_TEMP/cert.txt" | head -1 | sed 's/^.*SHA-256 digest: /certificate SHA-256: /'; } > "$RUNNER_TEMP/notes.md"
-          gh release create "v$V" "$RUNNER_TEMP/SwiftGet-$V.apk" \
-            --title "SwiftGet $V" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA" --latest
+          gh release create "v$V" "$RUNNER_TEMP/Shardly-$V.apk" \
+            --title "Shardly $V" --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA" --latest

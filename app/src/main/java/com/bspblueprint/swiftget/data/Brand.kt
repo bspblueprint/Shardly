@@ -5,7 +5,7 @@ package com.bspblueprint.swiftget.data
  * and the GitHub repository stay as they are, so a renamed build still installs over the old one.
  */
 object Brand {
-    const val NAME = "SwiftGet"
+    const val NAME = "Shardly"
 
     /** The folder inside Download where files are saved. */
     const val FOLDER = NAME

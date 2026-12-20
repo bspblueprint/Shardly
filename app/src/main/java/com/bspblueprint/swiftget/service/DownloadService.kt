@@ -18,7 +18,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.bspblueprint.swiftget.MainActivity
 import com.bspblueprint.swiftget.R
-import com.bspblueprint.swiftget.SwiftGetApp
+import com.bspblueprint.swiftget.ShardlyApp
 import com.bspblueprint.swiftget.data.Status
 import com.bspblueprint.swiftget.ui.Format
 import kotlinx.coroutines.delay
@@ -40,7 +40,7 @@ class DownloadService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        val engine = (application as SwiftGetApp).engine
+        val engine = (application as ShardlyApp).engine
         if (intent?.action == ACTION_PAUSE_ALL) engine.pauseAll()
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, build(engine),
@@ -69,7 +69,7 @@ class DownloadService : LifecycleService() {
 
     /** Android 15 stops "data sync" work after 6 hours a day. Pause cleanly instead of crashing. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        (application as SwiftGetApp).engine.pauseForSystem("Android paused this after 6 hours in the background. Tap Resume to carry on.")
+        (application as ShardlyApp).engine.pauseForSystem("Android paused this after 6 hours in the background. Tap Resume to carry on.")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

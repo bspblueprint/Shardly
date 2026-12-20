@@ -34,8 +34,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The repository SwiftGet's own builds are published to, as GitHub Releases. */
-const val UPDATE_REPO = "bspblueprint/SwiftGet"
+/**
+ * The repository the app's own builds are published to, as GitHub Releases. It was
+ * bspblueprint/SwiftGet; GitHub sends requests for the old name on to the renamed repository,
+ * so builds that still use the old name keep finding updates.
+ */
+const val UPDATE_REPO = "bspblueprint/Shardly"
 
 /** One published build: its version, notes and APK file on GitHub. */
 data class ReleaseInfo(
@@ -86,7 +90,7 @@ data class UpdateStatus(
 )
 
 /**
- * Finds, downloads and hands the newest SwiftGet build to Android's installer. While the
+ * Finds, downloads and hands the newest Shardly build to Android's installer. While the
  * repository is public no sign-in is needed. If it is made private, paste a read-only GitHub
  * token in Settings › App updates; it is kept encrypted on the phone and sent only to
  * api.github.com. Android asks the user to confirm every install.

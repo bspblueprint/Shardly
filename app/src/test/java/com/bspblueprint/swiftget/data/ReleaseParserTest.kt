@@ -10,8 +10,8 @@ class ReleaseParserTest {
     fun readsTheNewestRelease() {
         val json = """
             {"tag_name":"v1.0.14","body":"Faster parts\n\nsigning: fixed\ncertificate SHA-256: ab",
-             "assets":[{"id":77,"name":"SwiftGet-1.0.14.apk","size":1234,
-               "browser_download_url":"https://github.com/bspblueprint/SwiftGet/releases/download/v1.0.14/SwiftGet-1.0.14.apk"}]}
+             "assets":[{"id":77,"name":"Shardly-1.0.14.apk","size":1234,
+               "browser_download_url":"https://github.com/bspblueprint/Shardly/releases/download/v1.0.14/Shardly-1.0.14.apk"}]}
         """.trimIndent()
         val r = ReleaseParser.latest(json)!!
         assertEquals(14, r.versionCode)

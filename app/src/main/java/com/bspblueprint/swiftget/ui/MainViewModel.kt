@@ -9,7 +9,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bspblueprint.swiftget.BuildConfig
-import com.bspblueprint.swiftget.SwiftGetApp
+import com.bspblueprint.swiftget.ShardlyApp
 import com.bspblueprint.swiftget.data.AppSettings
 import com.bspblueprint.swiftget.data.DownloadEngine
 import com.bspblueprint.swiftget.data.DownloadItem
@@ -57,7 +57,7 @@ data class UiState(
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
-    private val swift = app as SwiftGetApp
+    private val swift = app as ShardlyApp
     val engine = swift.engine
     private val updater = swift.updater
 

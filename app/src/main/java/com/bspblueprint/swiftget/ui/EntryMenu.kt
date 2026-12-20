@@ -100,7 +100,7 @@ fun EntryMenu(item: DownloadItem, onAction: (EntryAction) -> Unit) {
 }
 
 /**
- * "Delete selected download from SwiftGet list?" The file stays in storage unless the box is
+ * "Delete selected download from Shardly list?" The file stays in storage unless the box is
  * ticked; the box starts unticked and No is the safe answer.
  */
 @Composable
