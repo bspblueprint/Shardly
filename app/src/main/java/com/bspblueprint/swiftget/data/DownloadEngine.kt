@@ -64,16 +64,63 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
 
     // ---- Adding ----
 
-    fun addLink(url: String, fileName: String = "", parts: Int? = null, referer: String? = null): DownloadItem {
+    /** What the Download file dialog chose. Null fields fall back to Settings. */
+    data class Options(
+        val fileName: String = "",
+        val parts: Int? = null,
+        val referer: String? = null,
+        val folder: String? = null,
+        val useDefaultFolder: Boolean = true,
+        val wifiOnly: Boolean = false,
+        val retry: Boolean = true,
+        val useProxy: Boolean = false,
+        val hidden: Boolean = false,
+        /** False = add to the list paused ("Add"); true = start now ("Start"). */
+        val start: Boolean = true,
+    )
+
+    fun addLink(url: String, options: Options = Options()): DownloadItem {
         val clean = url.trim()
+        val s = store.settings.value
+        val folder = if (options.useDefaultFolder) s.defaultFolder else options.folder
+        val status = if (options.start) Status.QUEUED else Status.PAUSED
         val item = if (Links.isMagnet(clean)) {
-            store.add { id -> DownloadItem(id = id, kind = Kind.TORRENT, url = clean, fileName = Links.magnetName(clean) ?: "Torrent") }
+            store.add { id ->
+                DownloadItem(
+                    id = id, kind = Kind.TORRENT, url = clean, fileName = Links.magnetName(clean) ?: "Torrent", status = status,
+                    folder = folder, wifiOnly = options.wifiOnly,
+                )
+            }
         } else {
-            val p = (parts ?: store.settings.value.parts).coerceIn(1, Segments.MAX_PARTS)
-            store.add { id -> DownloadItem(id = id, url = clean, fileName = Links.sanitize(fileName).takeIf { fileName.isNotBlank() } ?: "", wantedParts = p, referer = referer?.takeIf { it.isNotBlank() }) }
+            val p = (options.parts ?: s.parts).coerceIn(1, Segments.MAX_PARTS)
+            store.add { id ->
+                DownloadItem(
+                    id = id, url = clean, fileName = options.fileName.takeIf { it.isNotBlank() }?.let { Links.sanitize(it) } ?: "",
+                    wantedParts = p, referer = options.referer?.takeIf { it.isNotBlank() }, status = status,
+                    folder = folder, wifiOnly = options.wifiOnly, retry = options.retry, useProxy = options.useProxy, hidden = options.hidden,
+                )
+            }
         }
+        folder?.let { rememberFolder(it) }
         schedule()
         return item
+    }
+
+    /** Keeps the last 5 picked folders for the dialog's history button. */
+    fun rememberFolder(folder: String) {
+        store.editSettings { it.copy(recentFolders = (listOf(folder) + it.recentFolders.filter { f -> f != folder }).take(5)) }
+    }
+
+    /** A quick look at a link for the Download file dialog: size, name, and whether it can resume. */
+    suspend fun probe(url: String, referer: String?, useProxy: Boolean): LinkInfo =
+        HttpDownloader.probeLink(clientFor(useProxy), url, referer)
+
+    /** The proxy from Settings, when a download asks for it. */
+    fun clientFor(useProxy: Boolean): OkHttpClient {
+        val s = store.settings.value
+        if (!useProxy || s.proxyHost.isBlank()) return client
+        val type = if (s.proxyType == "SOCKS") java.net.Proxy.Type.SOCKS else java.net.Proxy.Type.HTTP
+        return client.newBuilder().proxy(java.net.Proxy(type, java.net.InetSocketAddress.createUnresolved(s.proxyHost.trim(), s.proxyPort))).build()
     }
 
     /** Adds a .torrent file the user picked or shared. */
@@ -179,7 +226,7 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
             val item = store.get(id) ?: return@launch
             try {
                 if (item.kind == Kind.HTTP) {
-                    HttpDownloader(client, hostFor(id)).run()
+                    HttpDownloader(clientFor(item.useProxy), hostFor(id)).run()
                 } else {
                     torrents.run(id, { awaitNetwork(id) }) { l -> _live.update { it + (id to l) } }
                 }
@@ -208,7 +255,15 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
     private fun hostFor(id: Long) = object : HttpHost {
         override fun item() = store.get(id)
         override fun save(change: (DownloadItem) -> DownloadItem) = store.update(id, change)
-        override fun createTarget(name: String, mime: String?) = output.create(name, mime)
+        override fun createTarget(name: String, mime: String?): Output.Target {
+            val item = store.get(id)
+            val folder = item?.folder
+            if (folder != null && !output.canWrite(folder)) {
+                throw DownloadFailed("SwiftGet can't save to ${Output.folderLabel(folder)} any more. Pick the folder again, or use the default.")
+            }
+            val sub = if (folder == null && store.settings.value.sortByType) Links.category(name, mime) else null
+            return output.create(name, mime, folder, sub, item?.hidden == true)
+        }
         override fun targetExists(target: String) = output.exists(target)
         override fun openSink(target: String): SinkHandle {
             val ch = output.open(target)
@@ -228,18 +283,20 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
 
     // ---- Network ----
 
-    fun networkOk(): Boolean {
+    private fun wifiOnly(id: Long) = store.settings.value.wifiOnly || store.get(id)?.wifiOnly == true
+
+    fun networkOk(wifiOnly: Boolean): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
-        return !store.settings.value.wifiOnly || !cm.isActiveNetworkMetered
+        return !wifiOnly || !cm.isActiveNetworkMetered
     }
 
     private suspend fun awaitNetwork(id: Long) {
         var waited = false
-        while (!networkOk()) {
+        while (!networkOk(wifiOnly(id))) {
             waited = true
-            val note = if (store.settings.value.wifiOnly) "Waiting for Wi-Fi" else "Waiting for the internet"
+            val note = if (wifiOnly(id)) "Waiting for Wi-Fi" else "Waiting for the internet"
             _live.update { it + (id to (it[id] ?: Live()).copy(speed = 0, note = note)) }
             delay(3000)
         }

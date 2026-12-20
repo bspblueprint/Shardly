@@ -62,6 +62,16 @@ data class DownloadItem(
     val files: List<TorrentFile> = emptyList(),
     /** True once a finished torrent's files were copied to the public Download folder. */
     val exported: Boolean = false,
+    /** A folder the user picked (Android folder address); null = the default Download/SwiftGet. */
+    val folder: String? = null,
+    /** Wait for Wi-Fi for this download, even when Settings allows mobile data. */
+    val wifiOnly: Boolean = false,
+    /** Try again by itself after network errors (up to 8 times). */
+    val retry: Boolean = true,
+    /** Go through the proxy set in Settings. */
+    val useProxy: Boolean = false,
+    /** Save with a leading dot, so galleries and most file lists don't show it. */
+    val hidden: Boolean = false,
 ) {
     val progress: Float get() = if (size > 0) (downloaded.toFloat() / size).coerceIn(0f, 1f) else 0f
     val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
@@ -78,6 +88,25 @@ data class AppSettings(
     val seedAfterDone: Boolean = false,
     /** Check GitHub for a new SwiftGet build when the app opens. */
     val autoCheckUpdates: Boolean = true,
+    /** Default save folder the user picked (Android folder address); null = Download/SwiftGet. */
+    val defaultFolder: String? = null,
+    /** In Download/SwiftGet, put files in Videos, Music, Documents and so on. */
+    val sortByType: Boolean = true,
+    /** Folders used lately, newest first, for the Download file dialog. */
+    val recentFolders: List<String> = emptyList(),
+    val proxyHost: String = "",
+    val proxyPort: Int = 8080,
+    /** "HTTP" or "SOCKS". */
+    val proxyType: String = "HTTP",
+)
+
+/** What a quick look at a link tells before downloading. */
+data class LinkInfo(
+    val size: Long,
+    val resumable: Boolean,
+    val fileName: String,
+    val mimeType: String?,
+    val validator: String?,
 )
 
 /** Live numbers that change every second and aren't worth saving. */

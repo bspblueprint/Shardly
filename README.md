@@ -6,7 +6,8 @@ An Android download manager.
 - **Add menu:** Add link, From clipboard, Import from text file (every link in a .txt file), and Open .torrent file. You can also share a link, some text or a .torrent file to SwiftGet from any app, or tap a magnet link in the browser.
 - **Torrents:** magnet links and .torrent files, through libtorrent (libtorrent4j). Finished torrents are copied to Download/SwiftGet.
 - **Queue:** up to 1 to 6 downloads at a time; the rest wait. Optional Wi-Fi only.
-- **Files:** saved in Download/SwiftGet (Android 10+), visible to other apps once complete. Open or share from the app.
+- **Download file window:** before a link starts you see whether it can resume, a referrer page field, the name and extension, the size, free storage, the save folder (recent folders or pick any folder), and options: Wi-Fi only, Retry, Use proxy, Hidden file, the multi-part method and its part count. Add puts it in the list without starting; Start starts it.
+- **Folders:** SwiftGet's own data (download list, settings, .torrent copies, torrent pieces still downloading) stays in the app's private storage. Downloaded files go to Download/SwiftGet, sorted into Videos, Music, Images, Documents, Apps, Archives, Torrents and Other, or to any folder you pick in Settings › Download folder or per download.
 - **App updates:** Settings › App updates checks this repository's GitHub Releases and installs the newest build (Android asks you to confirm). A private repository needs a read-only token pasted there.
 
 ## Builds
@@ -15,7 +16,7 @@ Every push runs `.github/workflows/build.yml`: unit tests, then a release APK. P
 
 ### Signing key
 
-To let new builds install over old ones, the APK must always be signed with the same key. Add a repository secret `KEYSTORE_PASSWORD` (Settings › Secrets and variables › Actions) with a long password (at least 12 characters; 20+ is better) and keep a copy somewhere safe. The next build of `main` makes the key once, locks it with that password and commits it as `signing/release.p12`; later builds reuse it. Until then, builds use a throwaway key.
+To let new builds install over old ones, the APK must always be signed with the same key. Add a repository secret `KEYSTORE_PASSWORD` (Settings › Secrets and variables › Actions) with a long password (at least 12 characters; 20+ is better) and keep a copy somewhere safe. The next build of `main` makes the key once, locks it with that password and saves it as `release.p12` on its own `signing-key` branch (main only takes pull requests); later builds reuse it. Until then, builds use a throwaway key.
 
 ## Code
 

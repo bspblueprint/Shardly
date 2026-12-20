@@ -9,7 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.bspblueprint.swiftget.BuildConfig
 import com.bspblueprint.swiftget.SwiftGetApp
 import com.bspblueprint.swiftget.data.AppSettings
+import com.bspblueprint.swiftget.data.DownloadEngine
 import com.bspblueprint.swiftget.data.DownloadItem
+import com.bspblueprint.swiftget.data.LinkInfo
 import com.bspblueprint.swiftget.data.Links
 import com.bspblueprint.swiftget.data.ReleaseInfo
 import com.bspblueprint.swiftget.data.UpdateStatus
@@ -108,15 +110,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { say(it.message ?: "Couldn't add that torrent") }
     }
 
-    fun add(url: String, name: String, parts: Int, referer: String) {
+    /** From the Download file dialog: Add (paused) or Start. */
+    fun add(url: String, options: DownloadEngine.Options) {
         if (!Links.valid(url)) { say("That doesn't look like a web or magnet link"); return }
-        engine.addLink(url, name, parts, referer)
+        engine.addLink(url, options)
         closeAdd()
-        say("Download added")
+        say(if (options.start) "Download started" else "Added to the list. Tap ▶ to start it.")
     }
 
     fun addAll(urls: List<String>, parts: Int) {
-        urls.filter { Links.valid(it) }.forEach { engine.addLink(it, parts = parts) }
+        urls.filter { Links.valid(it) }.forEach { engine.addLink(it, DownloadEngine.Options(parts = parts)) }
         closeAdd()
         say(if (urls.size == 1) "Download added" else "${urls.size} downloads added")
     }
@@ -141,6 +144,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Size, name and resume support for the dialog. */
+    suspend fun probe(url: String, referer: String?, useProxy: Boolean): Result<LinkInfo> =
+        runCatching { engine.probe(url, referer, useProxy) }
+
+    fun storage(): Pair<Long, Long> = engine.output.storage()
+
+    /** Keeps write access to a folder picked in Android's folder picker. Returns its address. */
+    fun takeFolder(uri: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.takePersistableUriPermission(
+            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+        uri.toString().also { engine.rememberFolder(it) }
+    }.onFailure { say("SwiftGet couldn't get access to that folder") }.getOrNull()
+
+    fun setDefaultFolder(folder: String?) = editSettings { it.copy(defaultFolder = folder) }
 
     // ---- List actions ----
 
