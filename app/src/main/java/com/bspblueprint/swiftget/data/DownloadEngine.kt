@@ -163,7 +163,7 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
     fun schedule() {
         val limit = store.settings.value.maxActive.coerceIn(1, 10)
         jobs.entries.removeIf { !it.value.isActive }
-        val waiting = store.items.value.filter { it.status == Status.QUEUED && it.id !in jobs }.sortedBy { it.createdAt }
+        val waiting = store.items.value.filter { it.status == Status.QUEUED && !jobs.containsKey(it.id) }.sortedBy { it.createdAt }
         var free = limit - jobs.size
         for (item in waiting) {
             if (free <= 0) break
