@@ -1,5 +1,7 @@
 package com.bspblueprint.swiftget.service
 
+import com.bspblueprint.swiftget.data.Brand
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -75,13 +77,13 @@ class DownloadService : LifecycleService() {
     @Suppress("DEPRECATION")
     private fun hold() {
         val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SwiftGet:downloads")?.apply {
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${Brand.NAME}:downloads")?.apply {
             setReferenceCounted(false)
             acquire(6 * 60 * 60 * 1000L)
         }
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_HIGH_PERF else WifiManager.WIFI_MODE_FULL
-        wifiLock = wm?.createWifiLock(mode, "SwiftGet:downloads")?.apply {
+        wifiLock = wm?.createWifiLock(mode, "${Brand.NAME}:downloads")?.apply {
             setReferenceCounted(false)
             acquire()
         }

@@ -1,5 +1,7 @@
 package com.bspblueprint.swiftget.ui
 
+import com.bspblueprint.swiftget.data.Brand
+
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -110,7 +112,7 @@ fun RemoveDialog(item: DownloadItem, onNo: () -> Unit, onDelete: (Boolean) -> Un
         title = { Text("Confirm!", fontWeight = FontWeight.SemiBold) },
         text = {
             Column {
-                Text("Delete selected download from SwiftGet list?", style = MaterialTheme.typography.bodyLarge)
+                Text("Delete selected download from ${Brand.NAME} list?", style = MaterialTheme.typography.bodyLarge)
                 Text(item.fileName.ifBlank { item.url }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth().clickable { alsoFile = !alsoFile }, verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +143,7 @@ fun FileOpsDialog(item: DownloadItem, vm: MainViewModel, onDismiss: () -> Unit) 
         title = { Text("Copy, move or rename") },
         text = {
             Column {
-                Text("Now in: " + (item.shownPath ?: "Download/SwiftGet"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Now in: " + (item.shownPath ?: "Download/${Brand.FOLDER}"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("File name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {

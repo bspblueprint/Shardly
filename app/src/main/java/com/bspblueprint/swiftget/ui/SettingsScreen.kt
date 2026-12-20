@@ -1,5 +1,7 @@
 package com.bspblueprint.swiftget.ui
 
+import com.bspblueprint.swiftget.data.Brand
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,13 +91,13 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, settings: AppSettings, onClos
             Section("Torrents") {
                 Toggle(
                     "Keep sharing finished torrents",
-                    "Off: a torrent stops sharing with others when it's done, which saves data and battery. On: it keeps sharing while SwiftGet is running.",
+                    "Off: a torrent stops sharing with others when it's done, which saves data and battery. On: it keeps sharing while ${Brand.NAME} is running.",
                     settings.seedAfterDone,
                 ) { on -> vm.editSettings { it.copy(seedAfterDone = on) } }
             }
             UpdatesCard(vm, ui, settings)
             Section("About") {
-                Text("SwiftGet ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
+                Text("${Brand.NAME} ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
                 Text("Developed by Karunakaran Radhakrishnan", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
                 Hint("Split downloads over OkHttp; torrents by libtorrent (libtorrent4j). Built on GitHub from $UPDATE_REPO.")
             }
@@ -113,18 +115,18 @@ private fun FolderCard(vm: MainViewModel, settings: AppSettings) {
     Section("Download folder") {
         Text(Output.folderLabel(settings.defaultFolder) + if (settings.defaultFolder == null && settings.sortByType) "/<type>" else "", style = MaterialTheme.typography.bodyLarge)
         Hint(
-            "Downloaded files are kept here, apart from SwiftGet's own data (the download list, settings and torrent pieces " +
+            "Downloaded files are kept here, apart from ${Brand.NAME}'s own data (the download list, settings and torrent pieces " +
                 "still downloading), which stays in the app's private storage. You can also pick a folder for one download in the Download file window."
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { runCatching { pick.launch(null) } }) { Text("Choose folder") }
-            if (settings.defaultFolder != null) OutlinedButton(onClick = { vm.setDefaultFolder(null) }) { Text("Use Download/SwiftGet") }
+            if (settings.defaultFolder != null) OutlinedButton(onClick = { vm.setDefaultFolder(null) }) { Text("Use Download/${Brand.FOLDER}") }
         }
         if (settings.defaultFolder == null) {
             Toggle(
                 "Sort by type",
-                "Put files in Download/SwiftGet/Videos, Music, Images, Documents, Apps, Archives, Torrents or Other.",
+                "Put files in Download/${Brand.FOLDER}/Videos, Music, Images, Documents, Apps, Archives, Torrents or Other.",
                 settings.sortByType,
             ) { on -> vm.editSettings { it.copy(sortByType = on) } }
         }
@@ -194,7 +196,7 @@ private fun UpdatesCard(vm: MainViewModel, ui: UiState, settings: AppSettings) {
             Text(if (ui.update.hasToken) "GitHub token: saved (${ui.update.maskedToken})" else "Private repository? Add a GitHub token")
         }
         if (showToken) {
-            Hint("Only needed while the SwiftGet repository is private. Use a fine-grained token with read-only access to Contents. It's kept encrypted on this phone and only sent to GitHub.")
+            Hint("Only needed while the ${Brand.NAME} repository is private. Use a fine-grained token with read-only access to Contents. It's kept encrypted on this phone and only sent to GitHub.")
             OutlinedTextField(
                 value = tokenText, onValueChange = { tokenText = it.trim() },
                 label = { Text("Token") }, singleLine = true,

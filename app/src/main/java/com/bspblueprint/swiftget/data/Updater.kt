@@ -123,7 +123,7 @@ class Updater(private val context: Context, base: OkHttpClient = OkHttpClient())
         val b = Request.Builder().url(url)
             .header("Accept", accept)
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "SwiftGet-Android")
+            .header("User-Agent", "${Brand.NAME}-Android")
         token()?.let { b.header("Authorization", "Bearer $it") }
         return b.build()
     }
@@ -138,8 +138,8 @@ class Updater(private val context: Context, base: OkHttpClient = OkHttpClient())
                 401 -> throw IOException("GitHub didn't accept the token. It may have expired; paste a new one.")
                 403 -> throw IOException("GitHub is limiting checks for now. Try again in an hour.")
                 404 -> throw IOException(
-                    if (token() == null) "GitHub can't show SwiftGet's releases. If the repository is private, add a read-only token below."
-                    else "The token can't see SwiftGet's releases. Give it read access to Contents for that repository."
+                    if (token() == null) "GitHub can't show ${Brand.NAME}'s releases. If the repository is private, add a read-only token below."
+                    else "The token can't see ${Brand.NAME}'s releases. Give it read access to Contents for that repository."
                 )
                 else -> throw IOException("GitHub answered ${r.code}. Try again later.")
             }
@@ -153,10 +153,10 @@ class Updater(private val context: Context, base: OkHttpClient = OkHttpClient())
      */
     suspend fun download(info: ReleaseInfo, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val out = File(dir, "SwiftGet-${info.versionName}.apk")
+        val out = File(dir, "${Brand.NAME}-${info.versionName}.apk")
         val req = if (token() != null || info.downloadUrl.isBlank())
             request("https://api.github.com/repos/$UPDATE_REPO/releases/assets/${info.assetId}", "application/octet-stream")
-        else Request.Builder().url(info.downloadUrl).header("User-Agent", "SwiftGet-Android").build()
+        else Request.Builder().url(info.downloadUrl).header("User-Agent", "${Brand.NAME}-Android").build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw IOException("The download stopped (GitHub answered ${r.code})")
             val body = r.body ?: throw IOException("The download was empty")

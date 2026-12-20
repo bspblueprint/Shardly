@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A down arrow over a tray, with three speed lines: split, fast downloads. -->
+<!-- Three slanted shards that close into a down arrow: a file arriving in parts. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- left shard -->
+    <path
+        android:fillColor="#FF6B35"
+        android:pathData="M33,34 L45,34 L56,62 L50,74 Z" />
+    <!-- right shard -->
+    <path
+        android:fillColor="#2EC4B6"
+        android:pathData="M75,34 L63,34 L52,62 L58,74 Z" />
+    <!-- centre shard -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M50,30h8v26l9,-9l5.6,5.6L54,71.2L35.4,52.6L41,47l9,9z" />
+        android:pathData="M49,30 L59,30 L56,56 L52,56 Z" />
+    <!-- landing bar -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,74h40v6H34z" />
-    <path
-        android:fillColor="#B9A8FF"
-        android:pathData="M28,36h14v4H28zM24,44h18v4H24zM28,52h10v4H28z" />
+        android:fillColor="#E9B949"
+        android:pathData="M36,78 L72,78 L69,83 L39,83 Z" />
 </vector>

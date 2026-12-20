@@ -1,5 +1,7 @@
 package com.bspblueprint.swiftget.ui
 
+import com.bspblueprint.swiftget.data.Brand
+
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Intent
@@ -163,7 +165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         )
         uri.toString().also { engine.rememberFolder(it) }
-    }.onFailure { say("SwiftGet couldn't get access to that folder") }.getOrNull()
+    }.onFailure { say("${Brand.NAME} couldn't get access to that folder") }.getOrNull()
 
     fun setDefaultFolder(folder: String?) = editSettings { it.copy(defaultFolder = folder) }
 
@@ -212,7 +214,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val intents = if (target != null) engine.output.folderIntents(target, item.shownPath)
         else listOf(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val opened = intents.any { runCatching { ctx.startActivity(it) }.isSuccess }
-        if (!opened) say("This phone has no app that opens folders. The file is in ${item.shownPath ?: "Download/SwiftGet"}.")
+        if (!opened) say("This phone has no app that opens folders. The file is in ${item.shownPath ?: "Download/" + Brand.FOLDER}.")
     }
 
     fun showFileOps(id: Long?) = _ui.update { it.copy(fileOpsId = id, detailsId = if (id != null) null else it.detailsId) }
@@ -271,7 +273,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update {
                         it.copy(
                             updateBusy = false, updateProgress = null, updateFile = f, updateKeyMismatch = true,
-                            updateNote = "This build is signed with a different key from the app on this phone, so Android won't install it over the top. Uninstall SwiftGet once, then install it from the GitHub release.",
+                            updateNote = "This build is signed with a different key from the app on this phone, so Android won't install it over the top. Uninstall ${Brand.NAME} once, then install it from the GitHub release.",
                         )
                     }
                 } else {
@@ -286,7 +288,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val f = _ui.value.updateFile ?: return
         val ctx = getApplication<Application>()
         if (!updater.canInstall()) {
-            _ui.update { it.copy(updateNote = "Allow SwiftGet to install apps, then tap Install again.") }
+            _ui.update { it.copy(updateNote = "Allow ${Brand.NAME} to install apps, then tap Install again.") }
             ctx.startActivity(updater.allowInstallsIntent())
             return
         }

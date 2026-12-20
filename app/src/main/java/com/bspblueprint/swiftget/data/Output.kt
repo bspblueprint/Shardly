@@ -31,7 +31,7 @@ class Output(private val context: Context) {
     data class Target(val target: String, val name: String, val shownPath: String)
 
     private val legacyDir: File
-        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "SwiftGet").apply { mkdirs() }
+        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, Brand.FOLDER).apply { mkdirs() }
 
     /**
      * Makes an empty file to download into. [folder] is a picked folder's address, or null for
@@ -40,7 +40,7 @@ class Output(private val context: Context) {
     fun create(name: String, mime: String?, folder: String? = null, subFolder: String? = null, hidden: Boolean = false): Target {
         val wanted = if (hidden && !name.startsWith(".")) ".$name" else name
         if (folder != null) return createInTree(Uri.parse(folder), wanted, subFolder)
-        val path = "SwiftGet" + (subFolder?.let { "/" + it.trim('/') } ?: "")
+        val path = Brand.FOLDER + (subFolder?.let { "/" + it.trim('/') } ?: "")
         if (Build.VERSION.SDK_INT >= 29) {
             val uri = insertDownload(wanted, mime, path)
                 ?: (if (wanted != name) insertDownload(name, mime, path) else null) // the phone refused a hidden name
@@ -278,7 +278,7 @@ class Output(private val context: Context) {
 
         /** "Internal storage/Movies/New" for a picked folder; "Download/SwiftGet" for none. */
         fun folderLabel(folder: String?): String {
-            folder ?: return "Download/SwiftGet"
+            folder ?: return "Download/${Brand.FOLDER}"
             val id = java.net.URLDecoder.decode(folder.substringAfter("/tree/", folder).substringBefore("/document/"), "UTF-8")
             val volume = id.substringBefore(':')
             val path = id.substringAfter(':', "").trim('/')
