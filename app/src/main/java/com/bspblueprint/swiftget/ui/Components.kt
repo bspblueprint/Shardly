@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bspblueprint.swiftget.data.DownloadItem
 import com.bspblueprint.swiftget.data.Kind
@@ -164,14 +165,6 @@ fun DownloadCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (item.status != Status.DONE && item.size > 0) {
-                    Text(
-                        Format.percent(item.progress),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (item.status == Status.RUNNING) scheme.primary else scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = Space.s),
-                    )
-                }
                 when (item.status) {
                     Status.RUNNING, Status.QUEUED -> IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "Pause", tint = scheme.onSurfaceVariant) }
                     Status.PAUSED -> IconButton(onClick = onResume) { Icon(Icons.Filled.PlayArrow, "Resume", tint = scheme.primary) }
@@ -182,10 +175,23 @@ fun DownloadCard(
             }
             if (item.status != Status.DONE) {
                 // Lined up with the file name, under the tile.
-                Column(Modifier.padding(start = 40.dp + Space.m, end = Space.m, top = Space.s)) {
+                Column(Modifier.padding(start = 40.dp + Space.m, end = Space.l, top = Space.s)) {
                     val running = item.status == Status.RUNNING
-                    if (item.kind == Kind.HTTP && item.parts.size > 1) SplitBar(item, live)
-                    else ProgressBar(item.progress, indeterminate = running && item.size <= 0, active = running)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            if (item.kind == Kind.HTTP && item.parts.size > 1) SplitBar(item, live)
+                            else ProgressBar(item.progress, indeterminate = running && item.size <= 0, active = running)
+                        }
+                        if (item.size > 0) {
+                            Text(
+                                Format.percent(item.progress),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (running) scheme.primary else scheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(48.dp),
+                            )
+                        }
+                    }
                     val extra = when {
                         item.kind == Kind.HTTP && item.parts.size > 1 -> "${item.parts.size} parts"
                         item.kind == Kind.TORRENT && running -> "${item.peers} peers · ${item.seeds} seeds"

@@ -312,7 +312,7 @@ private fun FilterRow(selected: Filter, items: List<DownloadItem>, onPick: (Filt
             FilterChip(
                 selected = f == selected,
                 onClick = { onPick(f) },
-                label = { Text("${f.label} · $n") },
+                label = { Text("${f.label} $n") },
                 leadingIcon = if (f == selected) { { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } } else null,
             )
         }

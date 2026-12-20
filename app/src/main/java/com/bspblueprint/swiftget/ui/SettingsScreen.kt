@@ -538,9 +538,9 @@ private fun SliderRow(icon: ImageVector, title: String, value: String, summary: 
             Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(
                 value = current.toFloat(),
-                onValueChange = { onChange(it.toInt()) },
+                // Snaps to whole numbers without drawing a tick for each one.
+                onValueChange = { v -> Math.round(v).let { if (it != current) onChange(it) } },
                 valueRange = range.first.toFloat()..range.last.toFloat(),
-                steps = range.last - range.first - 1,
             )
         }
     }
