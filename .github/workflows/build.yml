@@ -61,11 +61,15 @@ jobs:
           "$SIGNER" verify --print-certs "$APK" | grep -E "certificate DN|SHA-256" | tee "$RUNNER_TEMP/cert.txt"
           if grep -q "CN=Android Debug" "$RUNNER_TEMP/cert.txt"; then echo "SIGN=throwaway" >> "$GITHUB_ENV"; else echo "SIGN=fixed" >> "$GITHUB_ENV"; fi
           ls -l app/build/outputs/apk/release/
+      # Pull-request builds keep their APK as a short-lived artifact (main builds go to Releases).
+      # Artifact storage on the account can run out; that must not fail the build.
       - uses: actions/upload-artifact@v5
-        if: always()
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        continue-on-error: true
         with:
           name: swiftget-apk
           path: app/build/outputs/apk/release/*.apk
+          retention-days: 5
       # Each build of main becomes a GitHub Release, which the app's Settings › App updates reads.
       - name: Publish release for in-app updates
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
