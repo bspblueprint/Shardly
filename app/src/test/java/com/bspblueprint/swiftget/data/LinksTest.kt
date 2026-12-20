@@ -1,0 +1,63 @@
+package com.bspblueprint.swiftget.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LinksTest {
+    @Test
+    fun findsLinksInText() {
+        val text = """
+            Get it here: https://example.com/files/app.zip.
+            Mirror (https://mirror.example.org/a/b/movie.mkv), and a torrent
+            magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu+ISO
+            again https://example.com/files/app.zip
+            not a link: ftp://old.example.com/x
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "https://example.com/files/app.zip",
+                "https://mirror.example.org/a/b/movie.mkv",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu+ISO",
+            ),
+            Links.find(text),
+        )
+    }
+
+    @Test
+    fun keepsBracketsThatBelongToTheLink() {
+        assertEquals(listOf("https://en.wikipedia.org/wiki/Foo_(bar)"), Links.find("see https://en.wikipedia.org/wiki/Foo_(bar)."))
+    }
+
+    @Test
+    fun validChecksSchemeAndHost() {
+        assertTrue(Links.valid("https://a.com/x"))
+        assertTrue(Links.valid("http://a.com"))
+        assertFalse(Links.valid("ftp://a.com/x"))
+        assertFalse(Links.valid("hello"))
+        assertFalse(Links.valid("magnet:?dn=nothing"))
+    }
+
+    @Test
+    fun namesFiles() {
+        assertEquals("my file.zip", Links.fileName("https://x.com/dl/my%20file.zip?token=1"))
+        assertEquals("report.pdf", Links.fileName("https://x.com/get?id=3", "attachment; filename=\"report.pdf\""))
+        assertEquals("naïve.txt", Links.fileName("https://x.com/get", "attachment; filename=x.txt; filename*=UTF-8''na%C3%AFve.txt"))
+        assertEquals("download.pdf", Links.fileName("https://x.com/", null, "application/pdf"))
+        assertEquals("get.mp4", Links.fileName("https://x.com/get", null, "video/mp4"))
+        assertEquals("a_b.zip", Links.sanitize("../a:b.zip"))
+    }
+
+    @Test
+    fun magnetName() {
+        assertEquals("Ubuntu ISO", Links.magnetName("magnet:?xt=urn:btih:abc&dn=Ubuntu+ISO"))
+    }
+
+    @Test
+    fun uniqueNames() {
+        val taken = setOf("a.zip", "a (2).zip")
+        assertEquals("a (3).zip", Links.unique("a.zip") { it in taken })
+        assertEquals("b.zip", Links.unique("b.zip") { it in taken })
+    }
+}

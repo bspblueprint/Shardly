@@ -1,0 +1,27 @@
+# SwiftGet
+
+An Android download manager.
+
+- **Split downloads:** each file is cut into parts (1 to 16, default 8) that download over separate connections at the same time. When a connection finishes early it takes over half of the slowest part, so all connections stay busy to the end. Pauses, lost networks and app restarts resume from where each part stopped.
+- **Add menu:** Add link, From clipboard, Import from text file (every link in a .txt file), and Open .torrent file. You can also share a link, some text or a .torrent file to SwiftGet from any app, or tap a magnet link in the browser.
+- **Torrents:** magnet links and .torrent files, through libtorrent (libtorrent4j). Finished torrents are copied to Download/SwiftGet.
+- **Queue:** up to 1 to 6 downloads at a time; the rest wait. Optional Wi-Fi only.
+- **Files:** saved in Download/SwiftGet (Android 10+), visible to other apps once complete. Open or share from the app.
+- **App updates:** Settings › App updates checks this repository's GitHub Releases and installs the newest build (Android asks you to confirm). A private repository needs a read-only token pasted there.
+
+## Builds
+
+Every push runs `.github/workflows/build.yml`: unit tests, then a release APK. Pushes to `main` also publish a GitHub Release named `v1.0.<build number>`, which the in-app updater reads.
+
+### Signing key
+
+To let new builds install over old ones, the APK must always be signed with the same key. Add a repository secret `KEYSTORE_PASSWORD` (Settings › Secrets and variables › Actions) with a long password (at least 12 characters; 20+ is better) and keep a copy somewhere safe. The next build of `main` makes the key once, locks it with that password and commits it as `signing/release.p12`; later builds reuse it. Until then, builds use a throwaway key.
+
+## Code
+
+- `data/HttpDownloader.kt`: split downloads (byte ranges, work stealing, resume).
+- `data/TorrentEngine.kt`: torrents.
+- `data/DownloadEngine.kt`: the queue.
+- `data/Updater.kt`: in-app updates.
+- `service/DownloadService.kt`: keeps downloads running in the background.
+- `ui/`: Jetpack Compose screens.

@@ -1,0 +1,91 @@
+package com.bspblueprint.swiftget.data
+
+import kotlinx.serialization.Serializable
+
+enum class Kind { HTTP, TORRENT }
+
+enum class Status {
+    /** Waiting for a free slot (or for Wi-Fi, when Wi-Fi only is on). */
+    QUEUED,
+    RUNNING,
+    PAUSED,
+    DONE,
+    FAILED,
+}
+
+/** One byte range of a split download. [end] is inclusive; [done] counts bytes already saved. */
+@Serializable
+data class Part(val start: Long, val end: Long, val done: Long = 0L) {
+    val length: Long get() = end - start + 1
+    val finished: Boolean get() = done >= length
+}
+
+/** One torrent file, for the details page. */
+@Serializable
+data class TorrentFile(val path: String, val size: Long, val done: Long = 0L)
+
+@Serializable
+data class DownloadItem(
+    val id: Long,
+    val kind: Kind = Kind.HTTP,
+    /** The link (http/https) or magnet link. For a .torrent file, its name. */
+    val url: String,
+    val fileName: String,
+    val status: Status = Status.QUEUED,
+    /** Total size in bytes, or -1 while unknown. */
+    val size: Long = -1L,
+    val downloaded: Long = 0L,
+    /** Parts this download was split into. One part when the server can't send byte ranges. */
+    val parts: List<Part> = emptyList(),
+    /** Connections the user asked for. */
+    val wantedParts: Int = 8,
+    /** False when the server ignored byte ranges, so a pause restarts from zero. */
+    val resumable: Boolean = true,
+    val mimeType: String? = null,
+    /** Where the file is saved: a content:// address (Android 10+) or a file path. */
+    val target: String? = null,
+    /** Path shown to the user, for example "Download/SwiftGet/file.zip". */
+    val shownPath: String? = null,
+    val error: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val finishedAt: Long = 0L,
+    val referer: String? = null,
+    /** The server's ETag or Last-Modified, so a resume notices when the file changed. */
+    val validator: String? = null,
+    // Torrent only.
+    val infoHash: String? = null,
+    /** Copy of the .torrent file in the app's storage, for torrents added from a file. */
+    val torrentFile: String? = null,
+    val peers: Int = 0,
+    val seeds: Int = 0,
+    val uploaded: Long = 0L,
+    val files: List<TorrentFile> = emptyList(),
+    /** True once a finished torrent's files were copied to the public Download folder. */
+    val exported: Boolean = false,
+) {
+    val progress: Float get() = if (size > 0) (downloaded.toFloat() / size).coerceIn(0f, 1f) else 0f
+    val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
+}
+
+@Serializable
+data class AppSettings(
+    /** Connections per download (split parts). */
+    val parts: Int = 8,
+    /** Downloads that run at the same time; the rest wait in the queue. */
+    val maxActive: Int = 3,
+    val wifiOnly: Boolean = false,
+    /** Keep sharing a finished torrent with others (seeding). Off saves data and battery. */
+    val seedAfterDone: Boolean = false,
+    /** Check GitHub for a new SwiftGet build when the app opens. */
+    val autoCheckUpdates: Boolean = true,
+)
+
+/** Live numbers that change every second and aren't worth saving. */
+data class Live(
+    val speed: Long = 0L,
+    /** Bytes saved per part, for the split bar. */
+    val partDone: List<Long> = emptyList(),
+    val partLength: List<Long> = emptyList(),
+    /** A short line such as "Waiting for Wi-Fi". */
+    val note: String? = null,
+)

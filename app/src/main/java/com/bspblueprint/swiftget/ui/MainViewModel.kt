@@ -1,0 +1,217 @@
+package com.bspblueprint.swiftget.ui
+
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.bspblueprint.swiftget.BuildConfig
+import com.bspblueprint.swiftget.SwiftGetApp
+import com.bspblueprint.swiftget.data.AppSettings
+import com.bspblueprint.swiftget.data.DownloadItem
+import com.bspblueprint.swiftget.data.Links
+import com.bspblueprint.swiftget.data.ReleaseInfo
+import com.bspblueprint.swiftget.data.UpdateStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), DONE("Finished"), FAILED("Stopped") }
+
+/** What the screen shows apart from the list itself. */
+data class UiState(
+    val filter: Filter = Filter.ALL,
+    /** Links waiting for the user to confirm (one link opens the Add link sheet, several the list). */
+    val pending: List<String>? = null,
+    /** Text for the Add link sheet when it is open. */
+    val addLink: String? = null,
+    val message: String? = null,
+    val detailsId: Long? = null,
+    val showSettings: Boolean = false,
+    // Updates
+    val update: UpdateStatus = UpdateStatus(),
+    val latest: ReleaseInfo? = null,
+    val updateBusy: Boolean = false,
+    val updateProgress: Float? = null,
+    val updateNote: String? = null,
+    val updateFile: File? = null,
+    val updateKeyMismatch: Boolean = false,
+) {
+    val updateAvailable: Boolean get() = (latest?.versionCode ?: 0) > BuildConfig.VERSION_CODE
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val swift = app as SwiftGetApp
+    val engine = swift.engine
+    private val updater = swift.updater
+
+    val items: StateFlow<List<DownloadItem>> = engine.store.items
+    val live = engine.live
+    val settings: StateFlow<AppSettings> = engine.store.settings
+
+    private val _ui = MutableStateFlow(UiState(update = updater.status()))
+    val ui: StateFlow<UiState> = _ui.asStateFlow()
+
+    init {
+        if (settings.value.autoCheckUpdates) {
+            val last = updater.status().lastCheckAt
+            if (System.currentTimeMillis() - last > 6 * 60 * 60 * 1000L) checkUpdate(quiet = true)
+        }
+    }
+
+    fun setFilter(f: Filter) = _ui.update { it.copy(filter = f) }
+    fun say(text: String?) = _ui.update { it.copy(message = text) }
+
+    // ---- Adding ----
+
+    fun openAddLink(text: String = "") = _ui.update { it.copy(addLink = text, pending = null) }
+    fun closeAdd() = _ui.update { it.copy(addLink = null, pending = null) }
+
+    /** Links found in some text (clipboard, a shared message, a text file). */
+    fun offerLinks(text: String, source: String) {
+        val links = Links.find(text)
+        when {
+            links.isEmpty() -> say("No links found in $source")
+            links.size == 1 -> openAddLink(links[0])
+            else -> _ui.update { it.copy(pending = links, addLink = null) }
+        }
+    }
+
+    fun fromClipboard() {
+        val cm = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.let { clip ->
+            (0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(getApplication()).toString() }
+        }.orEmpty()
+        if (text.isBlank()) say("The clipboard is empty") else offerLinks(text, "the clipboard")
+    }
+
+    fun importTextFile(uri: Uri) = viewModelScope.launch {
+        val text = withContext(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { s ->
+                    s.readBytes().take(2 * 1024 * 1024).toByteArray().toString(Charsets.UTF_8)
+                }
+            }.getOrNull()
+        }
+        if (text == null) say("Couldn't read that file") else offerLinks(text, "that file")
+    }
+
+    fun addTorrentFile(uri: Uri) = viewModelScope.launch {
+        runCatching { engine.addTorrentFile(uri) }
+            .onSuccess { say("Added “${it.fileName}”") }
+            .onFailure { say(it.message ?: "Couldn't add that torrent") }
+    }
+
+    fun add(url: String, name: String, parts: Int, referer: String) {
+        if (!Links.valid(url)) { say("That doesn't look like a web or magnet link"); return }
+        engine.addLink(url, name, parts, referer)
+        closeAdd()
+        say("Download added")
+    }
+
+    fun addAll(urls: List<String>, parts: Int) {
+        urls.filter { Links.valid(it) }.forEach { engine.addLink(it, parts = parts) }
+        closeAdd()
+        say(if (urls.size == 1) "Download added" else "${urls.size} downloads added")
+    }
+
+    /** A link, text or .torrent file shared from another app, or a magnet link tapped in a browser. */
+    fun handleIntent(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                when {
+                    stream != null && intent.type == "application/x-bittorrent" -> addTorrentFile(stream)
+                    stream != null && intent.type?.startsWith("text/") == true -> importTextFile(stream)
+                    !text.isNullOrBlank() -> offerLinks(text, "what you shared")
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.data ?: return
+                if (data.scheme.equals("magnet", true)) openAddLink(data.toString()) else addTorrentFile(data)
+            }
+        }
+    }
+
+    // ---- List actions ----
+
+    fun pause(id: Long) = engine.pause(id)
+    fun resume(id: Long) = engine.resume(id)
+    fun restart(id: Long) = engine.restart(id)
+    fun remove(id: Long, deleteFile: Boolean) { engine.remove(id, deleteFile); _ui.update { it.copy(detailsId = null) } }
+    fun pauseAll() = engine.pauseAll()
+    fun resumeAll() = engine.resumeAll()
+    fun clearFinished() = engine.clearFinished()
+    fun showDetails(id: Long?) = _ui.update { it.copy(detailsId = id) }
+
+    fun openIntent(item: DownloadItem): Intent? = item.target?.let { engine.output.openIntent(it, item.mimeType) }
+    fun shareIntent(item: DownloadItem): Intent? = item.target?.let { engine.output.shareIntent(it, item.mimeType) }
+
+    // ---- Settings ----
+
+    fun showSettings(on: Boolean) = _ui.update { it.copy(showSettings = on) }
+    fun editSettings(change: (AppSettings) -> AppSettings) {
+        engine.store.editSettings(change)
+        engine.schedule()
+    }
+
+    // ---- Updates ----
+
+    fun saveToken(t: String) { updater.saveToken(t); _ui.update { it.copy(update = updater.status()) }; checkUpdate(false) }
+    fun clearToken() { updater.clearToken(); _ui.update { it.copy(update = updater.status()) } }
+
+    fun checkUpdate(quiet: Boolean) = viewModelScope.launch {
+        _ui.update { it.copy(updateBusy = true, updateNote = if (quiet) it.updateNote else null) }
+        runCatching { updater.latest() }
+            .onSuccess { r ->
+                _ui.update {
+                    it.copy(
+                        latest = r, updateBusy = false, update = updater.status(),
+                        updateNote = if (r.versionCode > BuildConfig.VERSION_CODE) "Version ${r.versionName} is ready." else "You have the newest version.",
+                    )
+                }
+            }
+            .onFailure { e -> _ui.update { it.copy(updateBusy = false, update = updater.status(), updateNote = if (quiet) it.updateNote else e.message) } }
+    }
+
+    fun downloadAndInstall() = viewModelScope.launch {
+        val info = _ui.value.latest ?: return@launch
+        _ui.update { it.copy(updateBusy = true, updateProgress = 0f, updateNote = "Downloading ${info.versionName}…") }
+        runCatching { updater.download(info) { p -> _ui.update { s -> s.copy(updateProgress = p) } } }
+            .onSuccess { f ->
+                val same = updater.sameKey(f)
+                if (same == false) {
+                    _ui.update {
+                        it.copy(
+                            updateBusy = false, updateProgress = null, updateFile = f, updateKeyMismatch = true,
+                            updateNote = "This build is signed with a different key from the app on this phone, so Android won't install it over the top. Uninstall SwiftGet once, then install it from the GitHub release.",
+                        )
+                    }
+                } else {
+                    _ui.update { it.copy(updateBusy = false, updateProgress = null, updateFile = f, updateKeyMismatch = false, updateNote = "Downloaded. Android will ask you to confirm the install.") }
+                    install()
+                }
+            }
+            .onFailure { e -> _ui.update { it.copy(updateBusy = false, updateProgress = null, updateNote = e.message) } }
+    }
+
+    fun install() {
+        val f = _ui.value.updateFile ?: return
+        val ctx = getApplication<Application>()
+        if (!updater.canInstall()) {
+            _ui.update { it.copy(updateNote = "Allow SwiftGet to install apps, then tap Install again.") }
+            ctx.startActivity(updater.allowInstallsIntent())
+            return
+        }
+        ctx.startActivity(updater.installIntent(f))
+    }
+}

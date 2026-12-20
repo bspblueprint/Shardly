@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A down arrow over a tray, with three speed lines: split, fast downloads. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,30h8v26l9,-9l5.6,5.6L54,71.2L35.4,52.6L41,47l9,9z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,74h40v6H34z" />
+    <path
+        android:fillColor="#B9A8FF"
+        android:pathData="M28,36h14v4H28zM24,44h18v4H24zM28,52h10v4H28z" />
+</vector>
