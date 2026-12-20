@@ -131,18 +131,20 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
     private fun finish(id: Long, h: TorrentHandle) {
         val dir = saveDir(id)
         val fs = h.torrentFile()?.files()
-        var first: String? = null
-        var firstName: String? = null
+        var first: Output.Target? = null
         var count = 0
+        val item = store.get(id)
+        val folder = item?.folder
+        val base = if (folder == null && store.settings.value.sortByType) "Torrents" else null
         if (fs != null) {
             for (i in 0 until fs.numFiles()) {
                 if (isPad(fs, i)) continue
                 val rel = fs.filePath(i)
                 val src = File(dir, rel)
                 if (!src.exists()) continue
-                val folder = rel.substringBeforeLast('/', "").ifBlank { null }
-                val t = try { output.export(src, folder) } catch (e: Exception) { throw IOException("Couldn't copy ${src.name} to Download: ${e.message}") }
-                if (first == null) { first = t; firstName = src.name }
+                val sub = listOfNotNull(base, rel.substringBeforeLast('/', "").ifBlank { null }).joinToString("/").ifBlank { null }
+                val t = try { output.export(src, sub, folder) } catch (e: Exception) { throw IOException("Couldn't copy ${src.name} to ${Output.folderLabel(folder)}: ${e.message}") }
+                if (first == null) first = t
                 count++
             }
         }
@@ -151,15 +153,19 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
         store.update(id) {
             it.copy(
                 status = Status.DONE,
-                target = if (count == 1) first else null,
-                shownPath = if (android.os.Build.VERSION.SDK_INT >= 29) "Download/SwiftGet/" + (if (count == 1) firstName else name) else dir.absolutePath,
+                target = if (count == 1) first?.target else null,
+                shownPath = when {
+                    folder == null && android.os.Build.VERSION.SDK_INT < 29 -> dir.absolutePath
+                    count == 1 -> first?.shownPath
+                    else -> Output.folderLabel(folder) + "/" + listOfNotNull(base, name).joinToString("/")
+                },
                 downloaded = it.size.coerceAtLeast(0),
                 finishedAt = System.currentTimeMillis(),
-                exported = android.os.Build.VERSION.SDK_INT >= 29,
+                exported = folder != null || android.os.Build.VERSION.SDK_INT >= 29,
                 error = null,
             )
         }
-        if (!seed && android.os.Build.VERSION.SDK_INT >= 29) {
+        if (!seed && (folder != null || android.os.Build.VERSION.SDK_INT >= 29)) {
             session?.remove(h)
             dir.deleteRecursively()
         } else if (!seed) {

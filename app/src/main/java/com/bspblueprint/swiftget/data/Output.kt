@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
@@ -14,9 +16,14 @@ import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 
 /**
- * Where finished files go. On Android 10 and newer, the public Download/SwiftGet folder through
- * Android's media store (no storage permission needed); a file stays hidden from other apps
- * until it is complete. On Android 8 and 9, the app's own Download folder.
+ * Where downloads go. App data (the download list, settings, .torrent copies, torrent pieces
+ * still being fetched) stays in the app's own storage. Downloaded files go to their own folder:
+ *
+ * - By default Download/SwiftGet, sorted into Videos, Music, Images, Documents, Apps, Archives,
+ *   Torrents and Other (Android 10+, through the media store, no storage permission needed).
+ *   A file stays hidden from other apps until it is complete.
+ * - Or a folder the user picked with Android's folder picker, in Settings or per download.
+ * - On Android 8 and 9, the app's own Download folder.
  */
 class Output(private val context: Context) {
     private val resolver get() = context.contentResolver
@@ -26,36 +33,92 @@ class Output(private val context: Context) {
     private val legacyDir: File
         get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "SwiftGet").apply { mkdirs() }
 
-    /** Makes an empty file to download into. [subFolder] is a folder inside Download/SwiftGet. */
-    fun create(name: String, mime: String?, subFolder: String? = null): Target {
-        val folder = "SwiftGet" + (subFolder?.let { "/" + it.trim('/') } ?: "")
+    /**
+     * Makes an empty file to download into. [folder] is a picked folder's address, or null for
+     * Download/SwiftGet. [subFolder] is a folder inside it, such as "Videos".
+     */
+    fun create(name: String, mime: String?, folder: String? = null, subFolder: String? = null, hidden: Boolean = false): Target {
+        val wanted = if (hidden && !name.startsWith(".")) ".$name" else name
+        if (folder != null) return createInTree(Uri.parse(folder), wanted, subFolder)
+        val path = "SwiftGet" + (subFolder?.let { "/" + it.trim('/') } ?: "")
         if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime ?: guessMime(name))
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + folder)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("Android couldn't make the file in Download/$folder")
+            val uri = insertDownload(wanted, mime, path)
+                ?: (if (wanted != name) insertDownload(name, mime, path) else null) // the phone refused a hidden name
+                ?: throw IOException("Android couldn't make the file in Download/$path")
             // Android renames the file if the name is taken, so read the name it chose.
             val real = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
-            } ?: name
-            return Target(uri.toString(), real, "Download/$folder/$real")
+            } ?: wanted
+            return Target(uri.toString(), real, "Download/$path/$real")
         }
         val dir = if (subFolder != null) File(legacyDir, subFolder).apply { mkdirs() } else legacyDir
-        val unique = Links.unique(name) { File(dir, it).exists() }
+        val unique = Links.unique(wanted) { File(dir, it).exists() }
         val f = File(dir, unique)
         f.createNewFile()
         return Target(f.absolutePath, unique, f.absolutePath)
     }
 
+    private fun insertDownload(name: String, mime: String?, path: String): Uri? = runCatching {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime ?: guessMime(name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + path)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+    }.getOrNull()
+
+    /** A file in a folder the user picked, through Android's documents system. */
+    private fun createInTree(tree: Uri, name: String, subFolder: String?): Target {
+        val parentId = ensureDirs(tree, subFolder)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, parentId)
+        val unique = Links.unique(name) { childId(tree, parentId, it) != null }
+        // A plain type keeps the name exactly as given (no extension added).
+        val doc = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", unique)
+            ?: throw IOException("Android couldn't make the file in ${folderLabel(tree.toString())}")
+        val real = resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: unique
+        val shown = folderLabel(tree.toString()) + (subFolder?.let { "/" + it.trim('/') } ?: "") + "/" + real
+        return Target(doc.toString(), real, shown)
+    }
+
+    /** Finds or makes the folders in [path] inside [tree]. Returns the last folder's id. */
+    private fun ensureDirs(tree: Uri, path: String?): String {
+        var id = DocumentsContract.getTreeDocumentId(tree)
+        path?.split('/')?.filter { it.isNotBlank() }?.forEach { seg ->
+            id = childId(tree, id, seg, dirOnly = true) ?: run {
+                val made = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id), DocumentsContract.Document.MIME_TYPE_DIR, seg)
+                    ?: throw IOException("Android couldn't make the folder $seg")
+                DocumentsContract.getDocumentId(made)
+            }
+        }
+        return id
+    }
+
+    private fun childId(tree: Uri, parentId: String, name: String, dirOnly: Boolean = false): String? {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        return runCatching {
+            resolver.query(children, cols, null, null, null)?.use { c ->
+                var found: String? = null
+                while (found == null && c.moveToNext()) {
+                    if (c.getString(1) == name && (!dirOnly || c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR)) found = c.getString(0)
+                }
+                found
+            }
+        }.getOrNull()
+    }
+
+    /** True when SwiftGet can still write to a folder the user picked earlier. */
+    fun canWrite(folder: String): Boolean =
+        resolver.persistedUriPermissions.any { it.uri.toString() == folder && it.isWritePermission }
+
     /** Opens the file for writing at any position. Several parts write to it at once. */
     fun open(target: String): Channel {
         return if (target.startsWith("content://")) {
             val pfd = resolver.openFileDescriptor(Uri.parse(target), "rw")
-                ?: throw IOException("The file in Download was removed")
+                ?: throw IOException("The file was removed")
             val stream = java.io.FileOutputStream(pfd.fileDescriptor)
             Channel(stream.channel) { stream.close(); pfd.close() }
         } else {
@@ -73,9 +136,12 @@ class Output(private val context: Context) {
         open(target).use { it.channel.truncate(0) }
     }
 
+    private fun isDocument(target: String) =
+        target.startsWith("content://") && runCatching { DocumentsContract.isDocumentUri(context, Uri.parse(target)) }.getOrDefault(false)
+
     /** Shows the finished file to other apps (gallery, file manager). */
     fun publish(target: String, size: Long) {
-        if (target.startsWith("content://") && Build.VERSION.SDK_INT >= 29) {
+        if (target.startsWith("content://") && !isDocument(target) && Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
                 if (size >= 0) put(MediaStore.MediaColumns.SIZE, size)
@@ -87,20 +153,26 @@ class Output(private val context: Context) {
     fun exists(target: String?): Boolean {
         target ?: return false
         return if (target.startsWith("content://")) runCatching {
-            resolver.query(Uri.parse(target), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } ?: false
+            resolver.query(Uri.parse(target), null, null, null, null)?.use { it.count > 0 } ?: false
         }.getOrDefault(false) else File(target).exists()
     }
 
     fun delete(target: String?) {
         target ?: return
-        if (target.startsWith("content://")) runCatching { resolver.delete(Uri.parse(target), null, null) }
-        else runCatching { File(target).delete() }
+        when {
+            isDocument(target) -> runCatching { DocumentsContract.deleteDocument(resolver, Uri.parse(target)) }
+            target.startsWith("content://") -> runCatching { resolver.delete(Uri.parse(target), null, null) }
+            else -> runCatching { File(target).delete() }
+        }
     }
 
-    /** Copies a finished torrent file into Download/SwiftGet/<folder>. Returns where it went. */
-    fun export(file: File, relativeFolder: String?): String {
-        if (Build.VERSION.SDK_INT < 29) return file.absolutePath
-        val t = create(file.name, guessMime(file.name), relativeFolder)
+    /**
+     * Copies a finished torrent file out of the app's storage into [folder] (or
+     * Download/SwiftGet) under [relativeFolder]. Returns where it went.
+     */
+    fun export(file: File, relativeFolder: String?, folder: String? = null): Target {
+        if (folder == null && Build.VERSION.SDK_INT < 29) return Target(file.absolutePath, file.name, file.absolutePath)
+        val t = create(file.name, guessMime(file.name), folder, relativeFolder)
         open(t.target).use { out ->
             file.inputStream().channel.use { input ->
                 var pos = 0L
@@ -109,8 +181,14 @@ class Output(private val context: Context) {
             }
         }
         publish(t.target, file.length())
-        return t.target
+        return t
     }
+
+    /** Free and total space on the phone's main storage, where downloads are saved. */
+    fun storage(): Pair<Long, Long> = runCatching {
+        val s = StatFs(Environment.getExternalStorageDirectory().path)
+        s.availableBytes to s.totalBytes
+    }.getOrDefault(-1L to -1L)
 
     /** A content address another app can open. */
     fun shareUri(target: String): Uri =
@@ -133,6 +211,16 @@ class Output(private val context: Context) {
         fun guessMime(name: String): String {
             val ext = name.substringAfterLast('.', "").lowercase()
             return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+
+        /** "Internal storage/Movies/New" for a picked folder; "Download/SwiftGet" for none. */
+        fun folderLabel(folder: String?): String {
+            folder ?: return "Download/SwiftGet"
+            val id = java.net.URLDecoder.decode(folder.substringAfter("/tree/", folder).substringBefore("/document/"), "UTF-8")
+            val volume = id.substringBefore(':')
+            val path = id.substringAfter(':', "").trim('/')
+            val root = if (volume == "primary") "Internal storage" else "SD card ($volume)"
+            return if (path.isEmpty()) root else "$root/$path"
         }
     }
 }

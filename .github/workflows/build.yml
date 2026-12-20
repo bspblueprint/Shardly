@@ -18,10 +18,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: '8.11.1' }
       # The permanent signing key, so every build installs over the last one.
-      # KEYSTORE_BASE64 wins if set; otherwise the locked key file signing/release.p12, which opens
-      # only with the KEYSTORE_PASSWORD secret. On the first build of main with that secret and no
-      # file yet, the key is made once and committed (locked). Without either: a throwaway key.
+      # KEYSTORE_BASE64 wins if set. Otherwise the locked key file release.p12, kept on its own
+      # "signing-key" branch (main only takes pull requests), which opens only with the
+      # KEYSTORE_PASSWORD secret. On the first build of main with that secret and no key yet, the
+      # key is made once and saved there (locked). Without either: a throwaway key.
       - name: Prepare signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           if [ -n "$KEYSTORE_BASE64" ]; then
@@ -29,21 +32,29 @@ jobs:
             echo "KEYSTORE_PATH=$RUNNER_TEMP/k.p12" >> "$GITHUB_ENV"
           elif [ -f signing/release.p12 ]; then
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/signing/release.p12" >> "$GITHUB_ENV"
+          elif git fetch -q --depth=1 origin signing-key 2>/dev/null; then
+            git show FETCH_HEAD:release.p12 > "$RUNNER_TEMP/release.p12"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            echo "Using the permanent key from the signing-key branch"
           elif [ -n "$KEYSTORE_PASSWORD" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
             if [ ${#KEYSTORE_PASSWORD} -lt 12 ]; then echo "::error::KEYSTORE_PASSWORD must be at least 12 characters"; exit 1; fi
-            mkdir -p signing
+            K="$RUNNER_TEMP/keybranch"
+            mkdir -p "$K"
             # Many key-stretching rounds, so the locked file resists password guessing.
             keytool -J-Dkeystore.pkcs12.keyPbeIterationCount=600000 -J-Dkeystore.pkcs12.macIterationCount=600000 \
               -J-Dkeystore.pkcs12.certPbeIterationCount=600000 \
-              -genkeypair -storetype PKCS12 -keystore signing/release.p12 -alias swiftget \
+              -genkeypair -storetype PKCS12 -keystore "$K/release.p12" -alias swiftget \
               -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=SwiftGet, O=bspblueprint" \
               -storepass:env KEYSTORE_PASSWORD -keypass:env KEYSTORE_PASSWORD
+            echo "SwiftGet's signing key, locked with the KEYSTORE_PASSWORD secret. Builds read it from here." > "$K/README.md"
+            cd "$K"
+            git init -q -b signing-key
             git config user.name "github-actions[bot]"
             git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
-            git add signing/release.p12
-            git commit -m "Add SwiftGet's permanent signing key (locked with the KEYSTORE_PASSWORD secret)"
-            git push origin HEAD:main
-            echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/signing/release.p12" >> "$GITHUB_ENV"
+            git add -A
+            git commit -qm "SwiftGet's permanent signing key (locked)"
+            git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" signing-key
+            echo "KEYSTORE_PATH=$K/release.p12" >> "$GITHUB_ENV"
             echo "Made the permanent signing key"
           else
             echo "No permanent key yet: this build uses a throwaway key"

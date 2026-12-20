@@ -60,4 +60,22 @@ class LinksTest {
         assertEquals("a (3).zip", Links.unique("a.zip") { it in taken })
         assertEquals("b.zip", Links.unique("b.zip") { it in taken })
     }
+
+    @Test
+    fun sortsFilesIntoTypeFolders() {
+        assertEquals("Videos", Links.category("film.mkv", null))
+        assertEquals("Music", Links.category("song", "audio/mpeg"))
+        assertEquals("Apps", Links.category("game.apk", null))
+        assertEquals("Archives", Links.category("backup.tar.gz", null))
+        assertEquals("Documents", Links.category("notes.pdf", null))
+        assertEquals("Images", Links.category("photo.JPG", null))
+        assertEquals("Other", Links.category("firmware.bin", null))
+    }
+
+    @Test
+    fun splitsNameAndExtension() {
+        assertEquals("movie.final" to "mp4", Links.splitName("movie.final.mp4"))
+        assertEquals("README" to "", Links.splitName("README"))
+        assertEquals(".bashrc" to "", Links.splitName(".bashrc"))
+    }
 }

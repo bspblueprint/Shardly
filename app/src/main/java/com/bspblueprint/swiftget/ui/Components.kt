@@ -103,7 +103,7 @@ fun statusLine(item: DownloadItem, live: Live?): String {
             live?.speed?.let { Format.speed(it) },
             live?.speed?.let { Format.eta(item.size - item.downloaded, it) },
         ).joinToString(" · ")
-        Status.PAUSED -> "Paused" + (sizeText?.let { " · $it" } ?: "") + (if (!item.resumable && item.kind == Kind.HTTP && item.downloaded > 0) " · starts over" else "")
+        Status.PAUSED -> if (item.downloaded == 0L && item.size < 0 && item.error == null) "Not started yet · tap ▶ to start" else "Paused" + (sizeText?.let { " · $it" } ?: "") + (if (!item.resumable && item.kind == Kind.HTTP && item.downloaded > 0) " · starts over" else "")
         Status.DONE -> Format.bytes(item.size) + " · " + (item.shownPath ?: "Saved")
         Status.FAILED -> item.error ?: "Stopped"
     }

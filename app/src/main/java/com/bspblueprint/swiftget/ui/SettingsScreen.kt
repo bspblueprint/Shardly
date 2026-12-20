@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,7 +47,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.bspblueprint.swiftget.BuildConfig
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.bspblueprint.swiftget.data.AppSettings
+import com.bspblueprint.swiftget.data.Output
 import com.bspblueprint.swiftget.data.UPDATE_REPO
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,8 +83,9 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, settings: AppSettings, onClos
                 Hint("The rest wait in the queue and start when one finishes.")
                 Slider(value = settings.maxActive.toFloat(), onValueChange = { v -> vm.editSettings { it.copy(maxActive = v.toInt()) } }, valueRange = 1f..6f, steps = 4)
                 Toggle("Wi-Fi only", "Downloads wait when the phone is on mobile data.", settings.wifiOnly) { on -> vm.editSettings { it.copy(wifiOnly = on) } }
-                Hint("Files are saved in Download/SwiftGet.")
             }
+            FolderCard(vm, settings)
+            ProxyCard(vm, settings)
             Section("Torrents") {
                 Toggle(
                     "Keep sharing finished torrents",
@@ -92,6 +99,60 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, settings: AppSettings, onClos
                 Hint("Split downloads over OkHttp; torrents by libtorrent (libtorrent4j). Built on GitHub from $UPDATE_REPO.")
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Where downloads are saved, kept apart from the app's own data. */
+@Composable
+private fun FolderCard(vm: MainViewModel, settings: AppSettings) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let { vm.takeFolder(it) }?.let { vm.setDefaultFolder(it) }
+    }
+    Section("Download folder") {
+        Text(Output.folderLabel(settings.defaultFolder) + if (settings.defaultFolder == null && settings.sortByType) "/<type>" else "", style = MaterialTheme.typography.bodyLarge)
+        Hint(
+            "Downloaded files are kept here, apart from SwiftGet's own data (the download list, settings and torrent pieces " +
+                "still downloading), which stays in the app's private storage. You can also pick a folder for one download in the Download file window."
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { runCatching { pick.launch(null) } }) { Text("Choose folder") }
+            if (settings.defaultFolder != null) OutlinedButton(onClick = { vm.setDefaultFolder(null) }) { Text("Use Download/SwiftGet") }
+        }
+        if (settings.defaultFolder == null) {
+            Toggle(
+                "Sort by type",
+                "Put files in Download/SwiftGet/Videos, Music, Images, Documents, Apps, Archives, Torrents or Other.",
+                settings.sortByType,
+            ) { on -> vm.editSettings { it.copy(sortByType = on) } }
+        }
+    }
+}
+
+@Composable
+private fun ProxyCard(vm: MainViewModel, settings: AppSettings) {
+    var host by remember(settings.proxyHost) { mutableStateOf(settings.proxyHost) }
+    var port by remember(settings.proxyPort) { mutableStateOf(settings.proxyPort.toString()) }
+    Section("Proxy") {
+        Hint("Used only by downloads where you tick Use proxy. Leave the address empty to turn it off.")
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("HTTP", "SOCKS").forEach { t ->
+                FilterChip(selected = settings.proxyType == t, onClick = { vm.editSettings { it.copy(proxyType = t) } }, label = { Text(t) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = host, onValueChange = { host = it.trim(); vm.editSettings { s -> s.copy(proxyHost = host) } },
+                label = { Text("Address") }, singleLine = true, modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = { v -> port = v.filter { it.isDigit() }.take(5); port.toIntOrNull()?.takeIf { it in 1..65535 }?.let { p -> vm.editSettings { s -> s.copy(proxyPort = p) } } },
+                label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.width(100.dp),
+            )
         }
     }
 }

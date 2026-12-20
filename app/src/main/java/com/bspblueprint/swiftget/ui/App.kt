@@ -161,7 +161,7 @@ fun App(vm: MainViewModel) {
     }
 
     ui.addLink?.let { text ->
-        AddLinkSheet(initial = text, defaultParts = settings.parts, onDismiss = vm::closeAdd, onAdd = vm::add)
+        DownloadDialog(initial = text, settings = settings, vm = vm, onDismiss = vm::closeAdd)
     }
     ui.pending?.let { links ->
         AddManyDialog(links = links, defaultParts = settings.parts, onDismiss = vm::closeAdd, onAdd = vm::addAll)

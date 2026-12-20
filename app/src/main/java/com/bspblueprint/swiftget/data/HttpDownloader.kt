@@ -65,6 +65,7 @@ class HttpDownloader(private val client: OkHttpClient, private val host: HttpHos
     private val segs = mutableListOf<Seg>()
     private var resumable = true
     private var sizeKnown = true
+    private var maxAttempts = 8
     private val counter = AtomicLong()
 
     suspend fun run() {
@@ -94,6 +95,7 @@ class HttpDownloader(private val client: OkHttpClient, private val host: HttpHos
         }
         resumable = item.resumable
         sizeKnown = item.size > 0
+        maxAttempts = if (item.retry) 8 else 0
         synchronized(lock) {
             segs.clear()
             val parts = if (resumable) item.parts else Segments.plan(item.size, 1, false) // no ranges: start over
@@ -138,34 +140,17 @@ class HttpDownloader(private val client: OkHttpClient, private val host: HttpHos
     }
 
     /** Asks for the first byte: tells the size, the name and whether parts are possible. */
-    private suspend fun probe(item: DownloadItem): DownloadItem = withContext(Dispatchers.IO) {
+    private suspend fun probe(item: DownloadItem): DownloadItem {
         host.awaitNetwork()
-        val req = request(item.url, 0, 0, null, item.referer)
-        client.newCall(req).perform { r ->
-            if (!r.isSuccessful) throw errorFor(r.code)
-            val total: Long
-            val canRange: Boolean
-            if (r.code == 206) {
-                total = r.header("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1L
-                canRange = total > 0
-            } else {
-                total = r.body?.contentLength() ?: -1L
-                canRange = false
-            }
-            val mime = r.header("Content-Type")?.substringBefore(';')?.trim()
-                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-            val name = item.fileName.ifBlank {
-                Links.fileName(r.request.url.toString(), r.header("Content-Disposition"), mime)
-            }
-            val validator = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
-            host.save {
-                it.copy(
-                    size = total, resumable = canRange, fileName = Links.sanitize(name),
-                    mimeType = mime ?: Output.guessMime(name), validator = validator,
-                    parts = Segments.plan(total, it.wantedParts, canRange),
-                )
-            } ?: throw CancellationException("Removed")
-        }
+        val info = probeLink(client, item.url, item.referer)
+        val name = item.fileName.ifBlank { info.fileName }
+        return host.save {
+            it.copy(
+                size = info.size, resumable = info.resumable, fileName = Links.sanitize(name),
+                mimeType = info.mimeType ?: Output.guessMime(name), validator = info.validator,
+                parts = Segments.plan(info.size, it.wantedParts, info.resumable),
+            )
+        } ?: throw CancellationException("Removed")
     }
 
     /**
@@ -202,7 +187,7 @@ class HttpDownloader(private val client: OkHttpClient, private val host: HttpHos
             } catch (e: IOException) {
                 if (synchronized(lock) { seg.pos } > before) attempt = 0
                 attempt++
-                if (attempt > 8) throw DownloadFailed("Network error: " + (e.message ?: "connection lost"))
+                if (attempt > maxAttempts) throw DownloadFailed("Network error: " + (e.message ?: "connection lost"))
                 delay(minOf(30_000L, 1000L shl (attempt - 1)))
             }
         }
@@ -288,14 +273,53 @@ class HttpDownloader(private val client: OkHttpClient, private val host: HttpHos
         return b.build()
     }
 
-    private fun errorFor(code: Int): IOException = when (code) {
-        408, 429, in 500..599 -> IOException("The server is busy ($code)")
-        401, 403 -> DownloadFailed("The server refused the download ($code). The link may need a sign-in or may have expired.")
-        404, 410 -> DownloadFailed("The file isn't on the server any more ($code)")
-        else -> DownloadFailed("The server answered $code")
-    }
-
     companion object {
+        /**
+         * A quick look at a link before downloading: asks the server for its first byte, which
+         * tells the size, the file name and whether the file can be split into parts (resumed).
+         */
+        suspend fun probeLink(client: OkHttpClient, url: String, referer: String?): LinkInfo = withContext(Dispatchers.IO) {
+            val b = Request.Builder().url(url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=0-0")
+            if (!referer.isNullOrBlank()) b.header("Referer", referer)
+            val call = client.newCall(b.build())
+            coroutineScope {
+                val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
+                try {
+                    withContext(Dispatchers.IO) {
+                        call.execute().use { r ->
+                            if (!r.isSuccessful) throw errorFor(r.code)
+                            val total: Long
+                            val canRange: Boolean
+                            if (r.code == 206) {
+                                total = r.header("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1L
+                                canRange = total > 0
+                            } else {
+                                total = r.body?.contentLength() ?: -1L
+                                canRange = false
+                            }
+                            val mime = r.header("Content-Type")?.substringBefore(';')?.trim()
+                                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                            val name = Links.fileName(r.request.url.toString(), r.header("Content-Disposition"), mime)
+                            val validator = r.header("ETag")?.takeIf { !it.startsWith("W/") } ?: r.header("Last-Modified")
+                            LinkInfo(total, canRange, Links.sanitize(name), mime, validator)
+                        }
+                    }
+                } finally {
+                    watcher.cancel()
+                }
+            }
+        }
+
+        fun errorFor(code: Int): IOException = when (code) {
+            408, 429, in 500..599 -> IOException("The server is busy ($code)")
+            401, 403 -> DownloadFailed("The server refused the download ($code). The link may need a sign-in or may have expired.")
+            404, 410 -> DownloadFailed("The file isn't on the server any more ($code)")
+            else -> DownloadFailed("The server answered $code")
+        }
+
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 SwiftGet/1.0"
     }
 }

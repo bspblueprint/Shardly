@@ -106,6 +106,28 @@ object Links {
         else -> null
     }
 
+    /** The type folder a file goes in, inside Download/SwiftGet. */
+    fun category(name: String, mime: String?): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val m = mime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        return when {
+            ext == "apk" || ext == "apks" || ext == "xapk" || m == "application/vnd.android.package-archive" -> "Apps"
+            ext in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "3gp", "flv", "wmv", "ts", "mpg", "mpeg") || m.startsWith("video/") -> "Videos"
+            ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr") || m.startsWith("audio/") -> "Music"
+            ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "svg") || m.startsWith("image/") -> "Images"
+            ext in setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "img") -> "Archives"
+            ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "txt", "csv", "epub", "rtf", "md", "json", "xml", "html", "htm") || m.startsWith("text/") -> "Documents"
+            ext == "torrent" -> "Torrents"
+            else -> "Other"
+        }
+    }
+
+    /** Splits "movie.final.mp4" into ("movie.final", "mp4"). */
+    fun splitName(name: String): Pair<String, String> {
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0 && name.length - dot - 1 in 1..10) name.substring(0, dot) to name.substring(dot + 1) else name to ""
+    }
+
     /** Gives "name (2).ext" style names when [taken] says a name is in use. */
     fun unique(name: String, taken: (String) -> Boolean): String {
         if (!taken(name)) return name
