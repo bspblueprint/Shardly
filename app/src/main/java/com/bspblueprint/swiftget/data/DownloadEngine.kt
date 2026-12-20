@@ -282,7 +282,7 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
             val item = store.get(id)
             val folder = item?.folder
             if (folder != null && !output.canWrite(folder)) {
-                throw DownloadFailed("SwiftGet can't save to ${Output.folderLabel(folder)} any more. Pick the folder again, or use the default.")
+                throw DownloadFailed("${Brand.NAME} can't save to ${Output.folderLabel(folder)} any more. Pick the folder again, or use the default.")
             }
             val sub = if (folder == null && store.settings.value.sortByType) Links.category(name, mime) else null
             return output.create(name, mime, folder, sub, item?.hidden == true)

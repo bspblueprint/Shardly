@@ -1,13 +1,15 @@
-# SwiftGet
+# Shardly
+
+(Called SwiftGet until December 2026.)
 
 An Android download manager.
 
 - **Split downloads:** each file is cut into parts (1 to 16, default 8) that download over separate connections at the same time. When a connection finishes early it takes over half of the slowest part, so all connections stay busy to the end. Pauses, lost networks and app restarts resume from where each part stopped.
-- **Add menu:** Add link, From clipboard, Import from text file (every link in a .txt file), and Open .torrent file. You can also share a link, some text or a .torrent file to SwiftGet from any app, or tap a magnet link in the browser.
-- **Torrents:** magnet links and .torrent files, through libtorrent (libtorrent4j). Finished torrents are copied to Download/SwiftGet.
+- **Add menu:** Add link, From clipboard, Import from text file (every link in a .txt file), and Open .torrent file. You can also share a link, some text or a .torrent file to Shardly from any app, or tap a magnet link in the browser.
+- **Torrents:** magnet links and .torrent files, through libtorrent (libtorrent4j). Finished torrents are copied to Download/Shardly.
 - **Queue:** up to 1 to 6 downloads at a time; the rest wait. Optional Wi-Fi only.
 - **Download file window:** before a link starts you see whether it can resume, a referrer page field, the name and extension, the size, free storage, the save folder (recent folders or pick any folder), and options: Wi-Fi only, Retry, Use proxy, Hidden file, the multi-part method and its part count. Add puts it in the list without starting; Start starts it.
-- **Folders:** SwiftGet's own data (download list, settings, .torrent copies, torrent pieces still downloading) stays in the app's private storage. Downloaded files go to Download/SwiftGet, sorted into Videos, Music, Images, Documents, Apps, Archives, Torrents and Other, or to any folder you pick in Settings › Download folder or per download.
+- **Folders:** Shardly's own data (download list, settings, .torrent copies, torrent pieces still downloading) stays in the app's private storage. Downloaded files go to Download/Shardly, sorted into Videos, Music, Images, Documents, Apps, Archives, Torrents and Other, or to any folder you pick in Settings › Download folder or per download.
 - **App updates:** Settings › App updates checks this repository's GitHub Releases and installs the newest build (Android asks you to confirm). A private repository needs a read-only token pasted there.
 
 ## Builds

@@ -19,7 +19,7 @@ import java.nio.channels.FileChannel
  * Where downloads go. App data (the download list, settings, .torrent copies, torrent pieces
  * still being fetched) stays in the app's own storage. Downloaded files go to their own folder:
  *
- * - By default Download/SwiftGet, sorted into Videos, Music, Images, Documents, Apps, Archives,
+ * - By default Download/Shardly, sorted into Videos, Music, Images, Documents, Apps, Archives,
  *   Torrents and Other (Android 10+, through the media store, no storage permission needed).
  *   A file stays hidden from other apps until it is complete.
  * - Or a folder the user picked with Android's folder picker, in Settings or per download.
@@ -31,16 +31,16 @@ class Output(private val context: Context) {
     data class Target(val target: String, val name: String, val shownPath: String)
 
     private val legacyDir: File
-        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "SwiftGet").apply { mkdirs() }
+        get() = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, Brand.FOLDER).apply { mkdirs() }
 
     /**
      * Makes an empty file to download into. [folder] is a picked folder's address, or null for
-     * Download/SwiftGet. [subFolder] is a folder inside it, such as "Videos".
+     * Download/Shardly. [subFolder] is a folder inside it, such as "Videos".
      */
     fun create(name: String, mime: String?, folder: String? = null, subFolder: String? = null, hidden: Boolean = false): Target {
         val wanted = if (hidden && !name.startsWith(".")) ".$name" else name
         if (folder != null) return createInTree(Uri.parse(folder), wanted, subFolder)
-        val path = "SwiftGet" + (subFolder?.let { "/" + it.trim('/') } ?: "")
+        val path = Brand.FOLDER + (subFolder?.let { "/" + it.trim('/') } ?: "")
         if (Build.VERSION.SDK_INT >= 29) {
             val uri = insertDownload(wanted, mime, path)
                 ?: (if (wanted != name) insertDownload(name, mime, path) else null) // the phone refused a hidden name
@@ -110,7 +110,7 @@ class Output(private val context: Context) {
         }.getOrNull()
     }
 
-    /** True when SwiftGet can still write to a folder the user picked earlier. */
+    /** True when Shardly can still write to a folder the user picked earlier. */
     fun canWrite(folder: String): Boolean =
         resolver.persistedUriPermissions.any { it.uri.toString() == folder && it.isWritePermission }
 
@@ -168,7 +168,7 @@ class Output(private val context: Context) {
 
     /**
      * Copies a finished torrent file out of the app's storage into [folder] (or
-     * Download/SwiftGet) under [relativeFolder]. Returns where it went.
+     * Download/Shardly) under [relativeFolder]. Returns where it went.
      */
     fun export(file: File, relativeFolder: String?, folder: String? = null): Target {
         if (folder == null && Build.VERSION.SDK_INT < 29) return Target(file.absolutePath, file.name, file.absolutePath)
@@ -276,9 +276,9 @@ class Output(private val context: Context) {
             return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         }
 
-        /** "Internal storage/Movies/New" for a picked folder; "Download/SwiftGet" for none. */
+        /** "Internal storage/Movies/New" for a picked folder; "Download/Shardly" for none. */
         fun folderLabel(folder: String?): String {
-            folder ?: return "Download/SwiftGet"
+            folder ?: return "Download/${Brand.FOLDER}"
             val id = java.net.URLDecoder.decode(folder.substringAfter("/tree/", folder).substringBefore("/document/"), "UTF-8")
             val volume = id.substringBefore(':')
             val path = id.substringAfter(':', "").trim('/')

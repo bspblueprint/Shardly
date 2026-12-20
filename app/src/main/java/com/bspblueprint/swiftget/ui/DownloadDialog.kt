@@ -1,5 +1,7 @@
 package com.bspblueprint.swiftget.ui
 
+import com.bspblueprint.swiftget.data.Brand
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -133,8 +135,8 @@ fun DownloadDialog(initial: String, settings: AppSettings, vm: MainViewModel, on
     val chosenFolder = if (useDefault) settings.defaultFolder else folder
     val folderText = when {
         chosenFolder != null -> Output.folderLabel(chosenFolder)
-        settings.sortByType -> "Download/SwiftGet/" + (if (magnet) "Torrents" else Links.category(fullName, info?.mimeType))
-        else -> "Download/SwiftGet"
+        settings.sortByType -> "Download/${Brand.FOLDER}/" + (if (magnet) "Torrents" else Links.category(fullName, info?.mimeType))
+        else -> "Download/${Brand.FOLDER}"
     }
     val (free, total) = remember { vm.storage() }
 
@@ -276,7 +278,7 @@ fun DownloadDialog(initial: String, settings: AppSettings, vm: MainViewModel, on
                         IconButton(onClick = { recentOpen = true }) { Icon(Icons.Filled.History, "Recent folders") }
                         DropdownMenu(expanded = recentOpen, onDismissRequest = { recentOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Default: " + (settings.defaultFolder?.let { Output.folderLabel(it) } ?: "Download/SwiftGet")) },
+                                text = { Text("Default: " + (settings.defaultFolder?.let { Output.folderLabel(it) } ?: "Download/${Brand.FOLDER}")) },
                                 onClick = { useDefault = true; folder = null; recentOpen = false },
                             )
                             settings.recentFolders.filter { it != settings.defaultFolder }.forEach { f ->

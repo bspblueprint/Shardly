@@ -44,7 +44,7 @@ data class DownloadItem(
     val mimeType: String? = null,
     /** Where the file is saved: a content:// address (Android 10+) or a file path. */
     val target: String? = null,
-    /** Path shown to the user, for example "Download/SwiftGet/file.zip". */
+    /** Path shown to the user, for example "Download/Shardly/file.zip". */
     val shownPath: String? = null,
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
@@ -62,7 +62,7 @@ data class DownloadItem(
     val files: List<TorrentFile> = emptyList(),
     /** True once a finished torrent's files were copied to the public Download folder. */
     val exported: Boolean = false,
-    /** A folder the user picked (Android folder address); null = the default Download/SwiftGet. */
+    /** A folder the user picked (Android folder address); null = the default Download/Shardly. */
     val folder: String? = null,
     /** Wait for Wi-Fi for this download, even when Settings allows mobile data. */
     val wifiOnly: Boolean = false,
@@ -86,11 +86,11 @@ data class AppSettings(
     val wifiOnly: Boolean = false,
     /** Keep sharing a finished torrent with others (seeding). Off saves data and battery. */
     val seedAfterDone: Boolean = false,
-    /** Check GitHub for a new SwiftGet build when the app opens. */
+    /** Check GitHub for a new Shardly build when the app opens. */
     val autoCheckUpdates: Boolean = true,
-    /** Default save folder the user picked (Android folder address); null = Download/SwiftGet. */
+    /** Default save folder the user picked (Android folder address); null = Download/Shardly. */
     val defaultFolder: String? = null,
-    /** In Download/SwiftGet, put files in Videos, Music, Documents and so on. */
+    /** In Download/Shardly, put files in Videos, Music, Documents and so on. */
     val sortByType: Boolean = true,
     /** Folders used lately, newest first, for the Download file dialog. */
     val recentFolders: List<String> = emptyList(),

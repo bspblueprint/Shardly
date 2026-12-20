@@ -6,7 +6,7 @@ import org.junit.Test
 class OutputTest {
     @Test
     fun namesPickedFolders() {
-        assertEquals("Download/SwiftGet", Output.folderLabel(null))
+        assertEquals("Download/" + Brand.FOLDER, Output.folderLabel(null))
         assertEquals(
             "Internal storage/Movies/New films",
             Output.folderLabel("content://com.android.externalstorage.documents/tree/primary%3AMovies%2FNew%20films"),

@@ -13,7 +13,7 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import com.bspblueprint.swiftget.ui.App
 import com.bspblueprint.swiftget.ui.MainViewModel
-import com.bspblueprint.swiftget.ui.theme.SwiftGetTheme
+import com.bspblueprint.swiftget.ui.theme.ShardlyTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         if (savedInstanceState == null) vm.handleIntent(intent)
-        setContent { SwiftGetTheme { App(vm) } }
+        setContent { ShardlyTheme { App(vm) } }
     }
 
     override fun onNewIntent(intent: Intent) {

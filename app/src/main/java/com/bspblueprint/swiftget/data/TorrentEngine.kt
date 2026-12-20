@@ -20,7 +20,7 @@ import java.io.IOException
 /**
  * Torrents, through libtorrent (the engine inside qBittorrent and Deluge). Files download into
  * the app's own folder first, because torrents write pieces all over every file at once; when a
- * torrent is complete its files are copied to Download/SwiftGet, where other apps see them.
+ * torrent is complete its files are copied to Download/Shardly, where other apps see them.
  * Sharing back to others (seeding) stops when the torrent is done, unless Settings says
  * otherwise.
  */
@@ -127,7 +127,7 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
     private fun isPad(fs: FileStorage, i: Int) =
         runCatching { fs.fileFlags(i).and_(FileStorage.FLAG_PAD_FILE).non_zero() }.getOrDefault(false)
 
-    /** Copies the files to Download/SwiftGet, then stops sharing unless seeding is on. */
+    /** Copies the files to Download/Shardly, then stops sharing unless seeding is on. */
     private fun finish(id: Long, h: TorrentHandle) {
         val dir = saveDir(id)
         val fs = h.torrentFile()?.files()
