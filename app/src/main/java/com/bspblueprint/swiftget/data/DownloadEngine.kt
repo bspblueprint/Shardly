@@ -193,6 +193,29 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
         schedule()
     }
 
+    /** Renames a finished download's file. */
+    suspend fun rename(id: Long, newName: String) {
+        withContext(Dispatchers.IO) {
+            val item = store.get(id) ?: return@withContext
+            val target = item.target ?: throw IOException("This download has no single file to rename")
+            val t = output.rename(target, item.shownPath, Links.sanitize(newName))
+            store.update(id) { it.copy(target = t.target, fileName = t.name, shownPath = t.shownPath) }
+        }
+    }
+
+    /** Copies (or moves) a finished download's file to a folder the user picked. */
+    suspend fun copyTo(id: Long, folder: String, move: Boolean): Output.Target? = withContext(Dispatchers.IO) {
+        val item = store.get(id) ?: return@withContext null
+        val target = item.target ?: throw IOException("This download has no single file to copy")
+        val t = output.copyTo(target, item.fileName, item.mimeType, folder)
+        rememberFolder(folder)
+        if (move) {
+            output.delete(target)
+            store.update(id) { it.copy(target = t.target, fileName = t.name, shownPath = t.shownPath, folder = folder) }
+        }
+        t
+    }
+
     fun clearFinished() = store.items.value.filter { it.status == Status.DONE }.forEach { remove(it.id, deleteFile = false) }
 
     /** Android stopped the background work (6-hour limit): pause everything, with a note. */

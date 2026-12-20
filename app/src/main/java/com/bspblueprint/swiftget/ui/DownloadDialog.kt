@@ -81,15 +81,15 @@ private val yes = Color(0xFF7CB342)
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DownloadDialog(initial: String, settings: AppSettings, vm: MainViewModel, onDismiss: () -> Unit) {
+fun DownloadDialog(initial: String, settings: AppSettings, vm: MainViewModel, onDismiss: () -> Unit, initialName: String = "") {
     val context = LocalContext.current
     var url by remember { mutableStateOf(initial) }
     var showLink by remember { mutableStateOf(initial.isBlank()) }
     var referer by remember { mutableStateOf("") }
     var showReferer by remember { mutableStateOf(false) }
-    var baseName by remember { mutableStateOf("") }
-    var ext by remember { mutableStateOf("") }
-    var nameEdited by remember { mutableStateOf(false) }
+    var baseName by remember { mutableStateOf(Links.splitName(initialName).first) }
+    var ext by remember { mutableStateOf(Links.splitName(initialName).second) }
+    var nameEdited by remember { mutableStateOf(initialName.isNotBlank()) }
     var info by remember { mutableStateOf<LinkInfo?>(null) }
     var checking by remember { mutableStateOf(false) }
     var probeError by remember { mutableStateOf<String?>(null) }

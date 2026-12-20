@@ -33,6 +33,12 @@ data class UiState(
     val pending: List<String>? = null,
     /** Text for the Add link sheet when it is open. */
     val addLink: String? = null,
+    /** File name to prefill in the Download file window (Redownload with additional options). */
+    val addName: String = "",
+    /** The entry waiting for the Remove confirmation. */
+    val removeId: Long? = null,
+    /** The entry whose file is being copied, moved or renamed. */
+    val fileOpsId: Long? = null,
     val message: String? = null,
     val detailsId: Long? = null,
     val showSettings: Boolean = false,
@@ -72,8 +78,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Adding ----
 
-    fun openAddLink(text: String = "") = _ui.update { it.copy(addLink = text, pending = null) }
-    fun closeAdd() = _ui.update { it.copy(addLink = null, pending = null) }
+    fun openAddLink(text: String = "", name: String = "") = _ui.update { it.copy(addLink = text, addName = name, pending = null) }
+    fun closeAdd() = _ui.update { it.copy(addLink = null, addName = "", pending = null) }
 
     /** Links found in some text (clipboard, a shared message, a text file). */
     fun offerLinks(text: String, source: String) {
@@ -171,6 +177,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun resumeAll() = engine.resumeAll()
     fun clearFinished() = engine.clearFinished()
     fun showDetails(id: Long?) = _ui.update { it.copy(detailsId = id) }
+
+    // ---- Entry menu ----
+
+    fun askRemove(id: Long?) = _ui.update { it.copy(removeId = id) }
+
+    fun confirmRemove(deleteFile: Boolean) {
+        val id = _ui.value.removeId ?: return
+        _ui.update { it.copy(removeId = null) }
+        remove(id, deleteFile)
+        say(if (deleteFile) "Removed, and the file was deleted" else "Removed from the list. The file is still in storage.")
+    }
+
+    /** Opens the Download file window with this entry's link and name, as a new download. */
+    fun redownloadWithOptions(item: DownloadItem) {
+        _ui.update { it.copy(detailsId = null) }
+        openAddLink(item.url, if (item.kind == com.bspblueprint.swiftget.data.Kind.HTTP) item.fileName else "")
+    }
+
+    fun redownload(id: Long) {
+        restart(id)
+        say("Downloading again")
+    }
+
+    fun copyLink(item: DownloadItem) {
+        getApplication<Application>().getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(android.content.ClipData.newPlainText("link", item.url))
+        say("Download link copied")
+    }
+
+    fun openFolder(item: DownloadItem) {
+        val ctx = getApplication<Application>()
+        val target = item.target
+        val intents = if (target != null) engine.output.folderIntents(target, item.shownPath)
+        else listOf(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val opened = intents.any { runCatching { ctx.startActivity(it) }.isSuccess }
+        if (!opened) say("This phone has no app that opens folders. The file is in ${item.shownPath ?: "Download/SwiftGet"}.")
+    }
+
+    fun showFileOps(id: Long?) = _ui.update { it.copy(fileOpsId = id, detailsId = if (id != null) null else it.detailsId) }
+
+    fun rename(id: Long, newName: String) = viewModelScope.launch {
+        if (newName.isBlank()) { say("Type a name first"); return@launch }
+        runCatching { engine.rename(id, newName) }
+            .onSuccess { showFileOps(null); say("Renamed") }
+            .onFailure { say(it.message ?: "Couldn't rename the file") }
+    }
+
+    fun copyOrMove(id: Long, uri: Uri, move: Boolean) = viewModelScope.launch {
+        val folder = takeFolder(uri) ?: return@launch
+        runCatching { engine.copyTo(id, folder, move) }
+            .onSuccess { t -> showFileOps(null); say((if (move) "Moved to " else "Copied to ") + (t?.shownPath ?: com.bspblueprint.swiftget.data.Output.folderLabel(folder))) }
+            .onFailure { say(it.message ?: "Couldn't copy the file") }
+    }
 
     fun openIntent(item: DownloadItem): Intent? = item.target?.let { engine.output.openIntent(it, item.mimeType) }
     fun shareIntent(item: DownloadItem): Intent? = item.target?.let { engine.output.shareIntent(it, item.mimeType) }

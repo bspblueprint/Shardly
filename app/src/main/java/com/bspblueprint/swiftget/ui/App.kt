@@ -145,6 +145,7 @@ fun App(vm: MainViewModel) {
                                 onOpen = {
                                     vm.openIntent(item)?.let { runCatching { context.startActivity(it) }.onFailure { vm.say("No app on this phone opens this kind of file") } }
                                 },
+                                onAction = { action -> runEntryAction(action, item, vm, context) },
                             )
                         }
                     }
@@ -161,10 +162,16 @@ fun App(vm: MainViewModel) {
     }
 
     ui.addLink?.let { text ->
-        DownloadDialog(initial = text, settings = settings, vm = vm, onDismiss = vm::closeAdd)
+        DownloadDialog(initial = text, settings = settings, vm = vm, onDismiss = vm::closeAdd, initialName = ui.addName)
     }
     ui.pending?.let { links ->
         AddManyDialog(links = links, defaultParts = settings.parts, onDismiss = vm::closeAdd, onAdd = vm::addAll)
+    }
+    ui.removeId?.let { id ->
+        items.firstOrNull { it.id == id }?.let { item -> RemoveDialog(item, onNo = { vm.askRemove(null) }, onDelete = vm::confirmRemove) }
+    }
+    ui.fileOpsId?.let { id ->
+        items.firstOrNull { it.id == id }?.let { item -> FileOpsDialog(item, vm, onDismiss = { vm.showFileOps(null) }) }
     }
     ui.detailsId?.let { id ->
         items.firstOrNull { it.id == id }?.let { item ->

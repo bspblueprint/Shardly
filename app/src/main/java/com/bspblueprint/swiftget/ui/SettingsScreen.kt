@@ -96,6 +96,7 @@ fun SettingsScreen(vm: MainViewModel, ui: UiState, settings: AppSettings, onClos
             UpdatesCard(vm, ui, settings)
             Section("About") {
                 Text("SwiftGet ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
+                Text("Developed by Karunakaran Radhakrishnan", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
                 Hint("Split downloads over OkHttp; torrents by libtorrent (libtorrent4j). Built on GitHub from $UPDATE_REPO.")
             }
             Spacer(Modifier.height(24.dp))

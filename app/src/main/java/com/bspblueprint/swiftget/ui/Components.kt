@@ -110,7 +110,15 @@ fun statusLine(item: DownloadItem, live: Live?): String {
 }
 
 @Composable
-fun DownloadCard(item: DownloadItem, live: Live?, onClick: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onOpen: () -> Unit) {
+fun DownloadCard(
+    item: DownloadItem,
+    live: Live?,
+    onClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onOpen: () -> Unit,
+    onAction: (EntryAction) -> Unit,
+) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -146,6 +154,7 @@ fun DownloadCard(item: DownloadItem, live: Live?, onClick: () -> Unit, onPause: 
                     Status.FAILED -> IconButton(onClick = onResume) { Icon(Icons.Filled.Refresh, "Try again") }
                     Status.DONE -> if (item.target != null) IconButton(onClick = onOpen) { Icon(Icons.Filled.OpenInNew, "Open") }
                 }
+                EntryMenu(item, onAction)
             }
             if (item.status != Status.DONE) {
                 Spacer(Modifier.height(10.dp))
