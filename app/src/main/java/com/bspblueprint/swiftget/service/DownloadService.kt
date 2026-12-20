@@ -109,7 +109,8 @@ class DownloadService : LifecycleService() {
             append(Format.speed(speed))
         }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val pause = PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE_ALL), PendingIntent.FLAG_IMMUTABLE)
+        // A foreground-service intent, so "Pause all" works while the app is in the background.
+        val pause = PendingIntent.getForegroundService(this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE_ALL), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ACTIVE)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title)
