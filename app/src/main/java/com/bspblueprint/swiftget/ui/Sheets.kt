@@ -105,7 +105,7 @@ fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: 
             )
             Spacer(Modifier.height(12.dp))
             if (item.kind == Kind.HTTP && item.parts.size > 1 && item.status != Status.DONE) {
-                SplitBar(item, live, height = 16f)
+                SplitBar(item, live)
                 Spacer(Modifier.height(8.dp))
                 val done = live?.partDone?.takeIf { it.size == item.parts.size }
                 item.parts.forEachIndexed { i, p ->

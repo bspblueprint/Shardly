@@ -98,6 +98,10 @@ data class AppSettings(
     val proxyPort: Int = 8080,
     /** "HTTP" or "SOCKS". */
     val proxyType: String = "HTTP",
+    /** App theme: "system", "light" or "dark". */
+    val theme: String = "system",
+    /** Android 12+: take the app's colours from the wallpaper instead of Shardly blue. */
+    val wallpaperColors: Boolean = false,
 )
 
 /** What a quick look at a link tells before downloading. */
