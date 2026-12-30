@@ -37,6 +37,8 @@ adb shell am start -n test.vpn/.Main --es address 10.111.0.2
 for i in 1 2 3 4 5 6; do sleep 5; state; done
 shot B
 grep -E "announce|seeder" "$OUT/host.log" | tail -4
+# Check that the watch used for the leak test does see torrent packets when there are some.
+P=$(watch_leaks B); sleep 6; kill $P; echo "control: packets seen with the VPN up: $(grep -c ' IP ' "$OUT/B.pcap.txt")"; grep -m3 ' IP ' "$OUT/B.pcap.txt"
 adb shell "ip addr show | grep -A3 tun"
 
 echo "=== C: VPN lost"
@@ -48,7 +50,7 @@ state
 sleep 45
 state; shot C
 echo "tracker announces after the drop: $(( $(grep -c announce "$OUT/host.log") - BEFORE ))"
-kill $P; echo "packets after the drop: $(grep -c ' IP ' "$OUT/C.pcap.txt")"; grep ' IP ' "$OUT/C.pcap.txt" | head -10
+kill $P; head -3 "$OUT/C.pcap.txt"; echo "packets after the drop: $(grep -c ' IP ' "$OUT/C.pcap.txt")"; grep ' IP ' "$OUT/C.pcap.txt" | head -10
 grep seeder "$OUT/host.log" | tail -2
 
 echo "=== D: VPN back with another address"
