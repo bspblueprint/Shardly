@@ -5,14 +5,14 @@ W=$PWD/vpntest
 OUT=$PWD/vpnout
 mkdir -p "$OUT"
 APP=com.bspblueprint.swiftget
-python3 "$W/host.py" "$OUT" > "$OUT/host.log" 2>&1 &
+/usr/bin/python3 "$W/host.py" "$OUT" > "$OUT/host.log" 2>&1 &
 sleep 5
 adb install -g "$W/fakevpn.apk"
 adb install -g app/build/outputs/apk/debug/*.apk
 adb shell appops set test.vpn ACTIVATE_VPN allow
 adb root; sleep 5
 # The list as if a .torrent had been added, with VPN-only already on.
-HASH=$(python3 -c "import libtorrent as lt;print(lt.torrent_info('$OUT/test.torrent').info_hash())")
+HASH=$(/usr/bin/python3 -c "import libtorrent as lt;print(lt.torrent_info('$OUT/test.torrent').info_hash())")
 cat > "$OUT/downloads.json" <<J
 {"items":[{"id":1,"kind":"TORRENT","url":"shardly-test.bin","fileName":"shardly-test.bin","status":"QUEUED","infoHash":"$HASH","torrentFile":"/data/user/0/$APP/files/torrent-files/1.torrent"}],"settings":{"vpnOnlyTorrents":true,"autoCheckUpdates":false},"nextId":2}
 J
@@ -60,3 +60,4 @@ grep announce "$OUT/host.log"
 adb shell am start -n test.vpn/.Main --ez stop true; sleep 3
 adb logcat -d -s FakeVpn:* | tail -20
 adb logcat -d | grep -E "FATAL|AndroidRuntime|Fatal signal" | head -20
+head -15 "$OUT/host.log"

@@ -42,7 +42,10 @@ ses = lt.session({"listen_interfaces": "0.0.0.0:6999", "enable_dht": False, "ena
 # Rate limits normally skip nearby peers; apply them to everyone.
 f = lt.ip_filter()
 f.add_rule("0.0.0.0", "255.255.255.255", 1 << 0)
-ses.set_peer_class_filter(f)
+try:
+    ses.set_peer_class_filter(f)
+except Exception as e:
+    log("no rate limit:", e)
 h = ses.add_torrent({"ti": lt.torrent_info(out + "/test.torrent"), "save_path": out + "/seed"})
 while True:
     st = h.status()
