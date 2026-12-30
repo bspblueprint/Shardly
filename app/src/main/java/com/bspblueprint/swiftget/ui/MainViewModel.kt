@@ -13,6 +13,8 @@ import com.bspblueprint.swiftget.ShardlyApp
 import com.bspblueprint.swiftget.data.AppSettings
 import com.bspblueprint.swiftget.data.DownloadEngine
 import com.bspblueprint.swiftget.data.DownloadItem
+import com.bspblueprint.swiftget.data.Kind
+import com.bspblueprint.swiftget.data.Status
 import com.bspblueprint.swiftget.data.LinkInfo
 import com.bspblueprint.swiftget.data.Links
 import com.bspblueprint.swiftget.data.ReleaseInfo
@@ -37,6 +39,8 @@ data class UiState(
     val addLink: String? = null,
     /** File name to prefill in the Download file window (Redownload with additional options). */
     val addName: String = "",
+    /** The torrent being downloaded again from that window, so it isn't taken for a second copy. */
+    val redownloadId: Long? = null,
     /** The entry waiting for the Remove confirmation. */
     val removeId: Long? = null,
     /** The entry whose file is being copied, moved or renamed. */
@@ -80,8 +84,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Adding ----
 
-    fun openAddLink(text: String = "", name: String = "") = _ui.update { it.copy(addLink = text, addName = name, pending = null) }
-    fun closeAdd() = _ui.update { it.copy(addLink = null, addName = "", pending = null) }
+    fun openAddLink(text: String = "", name: String = "", redownloadId: Long? = null) =
+        _ui.update { it.copy(addLink = text, addName = name, redownloadId = redownloadId, pending = null) }
+    fun closeAdd() = _ui.update { it.copy(addLink = null, addName = "", redownloadId = null, pending = null) }
 
     /** Links found in some text (clipboard, a shared message, a text file). */
     fun offerLinks(text: String, source: String) {
@@ -114,22 +119,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addTorrentFile(uri: Uri) = viewModelScope.launch {
         runCatching { engine.addTorrentFile(uri) }
-            .onSuccess { say("Added “${it.fileName}”") }
+            .onSuccess {
+                say(
+                    when {
+                        !it.alreadyListed -> "Added “${it.item.fileName}”"
+                        it.item.status == Status.DONE -> "“${it.item.fileName}” is already downloaded. Use Redownload to fetch it again."
+                        else -> "Updated “${it.item.fileName}” with this .torrent file"
+                    },
+                )
+            }
             .onFailure { say(it.message ?: "Couldn't add that torrent") }
     }
 
     /** From the Download file dialog: Add (paused) or Start. */
     fun add(url: String, options: DownloadEngine.Options) {
         if (!Links.valid(url)) { say("That doesn't look like a web or magnet link"); return }
-        engine.addLink(url, options)
+        val existing = engine.torrentFor(url)
+        val again = _ui.value.redownloadId
+        if (existing != null && existing.id == again) engine.redownloadTorrent(existing.id, url, options) else engine.addLink(url, options)
         closeAdd()
-        say(if (options.start) "Download started" else "Added to the list. Tap ▶ to start it.")
+        say(
+            when {
+                existing != null && existing.id == again -> "Downloading again"
+                existing != null && existing.status == Status.DONE -> "“${existing.fileName}” is already downloaded. Use Redownload to fetch it again."
+                existing != null -> "Updated “${existing.fileName}” with the new link"
+                options.start -> "Download started"
+                else -> "Added to the list. Tap ▶ to start it."
+            },
+        )
     }
 
     fun addAll(urls: List<String>, parts: Int) {
-        urls.filter { Links.valid(it) }.forEach { engine.addLink(it, DownloadEngine.Options(parts = parts)) }
+        var added = 0
+        var updated = 0
+        urls.filter { Links.valid(it) }.forEach {
+            if (engine.torrentFor(it) != null) updated++ else added++
+            engine.addLink(it, DownloadEngine.Options(parts = parts))
+        }
         closeAdd()
-        say(if (urls.size == 1) "Download added" else "${urls.size} downloads added")
+        val note = if (updated == 0) "" else " ($updated already in your list)"
+        say((if (added == 1) "1 download added" else "$added downloads added") + note)
     }
 
     /** A link, text or .torrent file shared from another app, or a magnet link tapped in a browser. */
@@ -194,7 +223,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the Download file window with this entry's link and name, as a new download. */
     fun redownloadWithOptions(item: DownloadItem) {
         _ui.update { it.copy(detailsId = null) }
-        openAddLink(item.url, if (item.kind == com.bspblueprint.swiftget.data.Kind.HTTP) item.fileName else "")
+        when {
+            item.kind == Kind.HTTP -> openAddLink(item.url, item.fileName)
+            // A torrent from a file has no link to show in the window.
+            !Links.isMagnet(item.url) -> redownload(item.id)
+            else -> openAddLink(item.url, redownloadId = item.id)
+        }
     }
 
     fun redownload(id: Long) {

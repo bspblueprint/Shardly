@@ -40,6 +40,74 @@ object Links {
         magnet.substringAfter('?', "").split('&').firstOrNull { it.startsWith("dn=", true) }
             ?.substring(3)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }?.takeIf { it.isNotBlank() }
 
+    private fun params(magnet: String): List<String> = magnet.trim().substringAfter('?', "").split('&').filter { it.isNotBlank() }
+
+    private fun values(magnet: String, key: String): List<String> = params(magnet)
+        .filter { it.substringBefore('=').substringBefore('.').equals(key, true) }
+        .map { decode(it.substringAfter('=', "")) }.filter { it.isNotBlank() }
+
+    /** The tracker addresses (tr=) in a magnet link. */
+    fun magnetTrackers(magnet: String): List<String> = if (isMagnet(magnet)) values(magnet, "tr").distinct() else emptyList()
+
+    /** The web addresses that also serve the files (ws=). */
+    fun magnetWebSeeds(magnet: String): List<String> = if (isMagnet(magnet)) values(magnet, "ws").distinct() else emptyList()
+
+    /**
+     * Which torrent a magnet link is for, as 40 hex characters, so two links for the same
+     * torrent are seen as one. Hybrid torrents have two (the second is cut to 40).
+     */
+    fun magnetHashes(magnet: String): List<String> {
+        if (!isMagnet(magnet)) return emptyList()
+        return values(magnet, "xt").mapNotNull { xt ->
+            val v = xt.substringAfterLast(':')
+            when {
+                xt.startsWith("urn:btih:", true) && v.length == 40 && v.all { it.isHex() } -> v.lowercase()
+                xt.startsWith("urn:btih:", true) && v.length == 32 -> base32ToHex(v)
+                xt.startsWith("urn:btmh:", true) && v.length == 68 && v.startsWith("1220") && v.all { it.isHex() } -> v.substring(4, 44).lowercase()
+                else -> null
+            }
+        }.distinct()
+    }
+
+    private fun Char.isHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+    private fun base32ToHex(s: String): String? {
+        var bits = 0
+        var count = 0
+        val out = StringBuilder()
+        for (c in s.uppercase()) {
+            val v = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c)
+            if (v < 0) return null
+            bits = ((bits shl 5) or v) and 0xFFFF
+            count += 5
+            while (count >= 8) {
+                count -= 8
+                out.append(((bits shr count) and 0xFF).toString(16).padStart(2, '0'))
+            }
+        }
+        return out.toString()
+    }
+
+    /** The [newer] magnet link, with any trackers, web seeds and peers only the [older] one had. */
+    fun mergeMagnets(newer: String, older: String): String {
+        if (!isMagnet(older)) return newer.trim()
+        val have = params(newer).map { decode(it) }.toSet()
+        val keys = setOf("tr", "ws", "x.pe", "dn", "xt")
+        val newerKeys = params(newer).map { it.substringBefore('=').lowercase() }.toSet()
+        val extra = params(older).filter {
+            val key = it.substringBefore('=').lowercase()
+            val base = if (key == "x.pe") key else key.substringBefore('.')
+            when {
+                base !in keys -> false
+                // One name and one kind of hash are enough; the newer link's win.
+                base == "dn" -> "dn" !in newerKeys
+                base == "xt" -> magnetHashes("magnet:?$it").none { h -> h in magnetHashes(newer) }
+                else -> decode(it) !in have
+            }
+        }
+        return (listOf(newer.trim()) + extra).joinToString("&")
+    }
+
     private fun decode(s: String) = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s).replace("%2B", "+")
 
     /**

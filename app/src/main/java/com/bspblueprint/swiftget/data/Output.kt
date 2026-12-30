@@ -42,8 +42,11 @@ class Output(private val context: Context) {
         if (folder != null) return createInTree(Uri.parse(folder), wanted, subFolder)
         val path = Brand.FOLDER + (subFolder?.let { "/" + it.trim('/') } ?: "")
         if (Build.VERSION.SDK_INT >= 29) {
+            // Android refuses some file types here (subtitles from a film torrent, for one); as a
+            // plain file it takes them, and the name keeps its ending.
             val uri = insertDownload(wanted, mime, path)
-                ?: (if (wanted != name) insertDownload(name, mime, path) else null) // the phone refused a hidden name
+                ?: insertDownload(wanted, "application/octet-stream", path)
+                ?: (if (wanted != name) insertDownload(name, "application/octet-stream", path) else null) // the phone refused a hidden name
                 ?: throw IOException("Android couldn't make the file in Download/$path")
             // Android renames the file if the name is taken, so read the name it chose.
             val real = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->

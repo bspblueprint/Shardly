@@ -84,7 +84,19 @@ android {
     }
 }
 
+// The torrent tests run the real engine on the build computer, so they need its desktop library.
+val torrentDesktop: Configuration by configurations.creating
+val unpackTorrentLibrary = tasks.register<Copy>("unpackTorrentLibrary") {
+    from({ torrentDesktop.map { zipTree(it) } }) { include("lib/x86_64/*.so") }
+    into(layout.buildDirectory.dir("torrent-desktop"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(unpackTorrentLibrary)
+    systemProperty("libtorrent4j.jni.path", layout.buildDirectory.file("torrent-desktop/lib/x86_64/libtorrent4j.so").get().asFile.absolutePath)
+}
+
 dependencies {
+    torrentDesktop(libs.libtorrent4j.linux)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

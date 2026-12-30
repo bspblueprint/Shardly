@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bspblueprint.swiftget.data.DownloadItem
 import com.bspblueprint.swiftget.data.Kind
+import com.bspblueprint.swiftget.data.Links
 import com.bspblueprint.swiftget.data.Status
 
 /** What the ⋮ menu on each download offers. */
@@ -58,7 +59,8 @@ enum class EntryAction(val label: String) {
 fun actionsFor(item: DownloadItem): List<EntryAction> {
     val done = item.status == Status.DONE
     val file = done && item.target != null
-    val fromTorrentFile = item.kind == Kind.TORRENT && item.torrentFile != null
+    // A torrent added from a .torrent file has no link, unless a magnet link was added to it later.
+    val fromTorrentFile = item.kind == Kind.TORRENT && !Links.isMagnet(item.url)
     return EntryAction.entries.filter { a ->
         when (a) {
             EntryAction.OPEN, EntryAction.SHARE, EntryAction.FILE_OPS -> file

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,9 @@ import com.bspblueprint.swiftget.data.DownloadItem
 import com.bspblueprint.swiftget.data.Kind
 import com.bspblueprint.swiftget.data.Live
 import com.bspblueprint.swiftget.data.Part
+import com.bspblueprint.swiftget.data.PeerLine
+import com.bspblueprint.swiftget.data.TorrentStats
+import com.bspblueprint.swiftget.data.TrackerState
 import com.bspblueprint.swiftget.data.Status
 import com.bspblueprint.swiftget.ui.theme.ShardlyTheme
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -89,6 +93,13 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("build/screenshots/07-about.png")
     }
 
+    @Test @Config(qualifiers = TALL)
+    fun torrentDetails() = shoot("09-torrent-details") {
+        Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(20.dp)) {
+            TorrentDetails(Sample.items[1], Sample.stats, (1.9 * 1024 * 1024).toLong())
+        }
+    }
+
     @Test @Config(qualifiers = "w411dp-h300dp-xxhdpi")
     fun icon() = shoot("08-icon") {
         Row(
@@ -142,8 +153,20 @@ private object Sample {
         ),
     )
 
+    val stats = TorrentStats(
+        upSpeed = 84 * 1024, peers = 18, seeds = 12, swarmSeeds = 240, swarmPeers = 31, knownPeers = 118,
+        piecesDone = 1248, pieces = 3016, pieceSize = 256 * 1024,
+        pieceMap = List(120) { if (it < 44) 1f else if (it % 7 == 0) 0.6f else 0f },
+        copies = 12.4f, downloadedTotal = 318 * MB, uploadedTotal = 21 * MB, activeSeconds = 214,
+        trackers = listOf(TrackerState("http://bttracker.debian.org:6969/announce", "Working"), TrackerState("udp://tracker.example.org:1337", "Not answering")),
+        topPeers = listOf(
+            PeerLine("203.0.113.7:6881", "qBittorrent 5.0", 620 * 1024, 0, 1f),
+            PeerLine("198.51.100.23:51413", "Transmission 4.0", 410 * 1024, 30 * 1024, 0.72f),
+        ),
+    )
+
     val live = mapOf(
         1L to Live(speed = (6.4 * MB).toLong()),
-        2L to Live(speed = (1.9 * MB).toLong()),
+        2L to Live(speed = (1.9 * MB).toLong(), torrent = stats),
     )
 }

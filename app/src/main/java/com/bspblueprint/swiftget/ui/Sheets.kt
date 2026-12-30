@@ -93,6 +93,31 @@ fun AddManyDialog(links: List<String>, defaultParts: Int, onDismiss: () -> Unit,
 @Composable
 fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    // Pause, Resume and the rest. A torrent's page is long, so there they sit above its details.
+    val actions: @Composable () -> Unit = {
+        Column {
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (item.status) {
+                    Status.RUNNING, Status.QUEUED -> OutlinedButton(onClick = { vm.pause(item.id) }) { Text("Pause") }
+                    Status.PAUSED, Status.FAILED -> Button(onClick = { vm.resume(item.id) }) { Text(if (item.status == Status.FAILED) "Try again" else "Resume") }
+                    Status.DONE -> if (item.target != null) {
+                        Button(onClick = { vm.openIntent(item)?.let { runCatching { context.startActivity(it) }.onFailure { vm.say("No app on this phone opens this kind of file") } } }) { Text("Open") }
+                        OutlinedButton(onClick = { vm.shareIntent(item)?.let { runCatching { context.startActivity(it) } } }) { Text("Share") }
+                    }
+                }
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", item.url))
+                    vm.say("Link copied")
+                }) { Text(if (item.kind == Kind.TORRENT && !Links.isMagnet(item.url)) "Copy name" else "Copy link") }
+                if (item.status != Status.QUEUED) TextButton(onClick = { vm.redownload(item.id) }) { Text("Redownload") }
+                if (item.status == Status.DONE && item.target != null) TextButton(onClick = { vm.showFileOps(item.id) }) { Text("Copy/Move/Rename") }
+                TextButton(onClick = { vm.askRemove(item.id) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Text("Properties", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -119,9 +144,9 @@ fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: 
             }
 
             if (item.kind == Kind.TORRENT) {
+                actions()
+                TorrentDetails(item, live?.torrent?.takeIf { item.status == Status.RUNNING }, live?.speed ?: 0L)
                 InfoRow("Type", "Torrent")
-                InfoRow("Peers", "${item.peers} connected · ${item.seeds} seeds")
-                InfoRow("Uploaded", Format.bytes(item.uploaded))
                 item.infoHash?.let { InfoRow("Info hash", it) }
             } else {
                 InfoRow("Link", item.url)
@@ -139,26 +164,7 @@ fun DetailsSheet(item: DownloadItem, live: Live?, vm: MainViewModel, onDismiss: 
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                when (item.status) {
-                    Status.RUNNING, Status.QUEUED -> OutlinedButton(onClick = { vm.pause(item.id) }) { Text("Pause") }
-                    Status.PAUSED, Status.FAILED -> Button(onClick = { vm.resume(item.id) }) { Text(if (item.status == Status.FAILED) "Try again" else "Resume") }
-                    Status.DONE -> if (item.target != null) {
-                        Button(onClick = { vm.openIntent(item)?.let { runCatching { context.startActivity(it) }.onFailure { vm.say("No app on this phone opens this kind of file") } } }) { Text("Open") }
-                        OutlinedButton(onClick = { vm.shareIntent(item)?.let { runCatching { context.startActivity(it) } } }) { Text("Share") }
-                    }
-                }
-            }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", item.url))
-                    vm.say("Link copied")
-                }) { Text(if (item.kind == Kind.TORRENT && item.torrentFile != null) "Copy name" else "Copy link") }
-                if (item.status != Status.QUEUED) TextButton(onClick = { vm.redownload(item.id) }) { Text("Redownload") }
-                if (item.status == Status.DONE && item.target != null) TextButton(onClick = { vm.showFileOps(item.id) }) { Text("Copy/Move/Rename") }
-                TextButton(onClick = { vm.askRemove(item.id) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-            }
+            if (item.kind != Kind.TORRENT) actions()
         }
     }
 }
