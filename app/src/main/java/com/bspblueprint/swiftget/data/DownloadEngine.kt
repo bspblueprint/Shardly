@@ -81,6 +81,8 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
 
     fun addLink(url: String, options: Options = Options()): DownloadItem {
         val clean = url.trim()
+        // A magnet link for a torrent that's already listed updates that entry instead of adding a second one.
+        torrentFor(clean)?.let { return updateTorrentLink(it, clean, options.start) }
         val s = store.settings.value
         val folder = if (options.useDefaultFolder) s.defaultFolder else options.folder
         val status = if (options.start) Status.QUEUED else Status.PAUSED
@@ -106,6 +108,39 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
         return item
     }
 
+    /** The torrent in the list that a magnet link is for, if there is one. */
+    fun torrentFor(url: String): DownloadItem? = torrents.findInList(Links.magnetHashes(url.trim()))
+
+    /**
+     * Puts a new magnet link on a torrent that's already in the list: its trackers are added to
+     * the old ones, and a paused or stopped download carries on when [start] is true. A finished
+     * one stays finished.
+     */
+    private fun updateTorrentLink(existing: DownloadItem, magnet: String, start: Boolean): DownloadItem {
+        if (existing.status == Status.DONE) return existing
+        val item = store.update(existing.id) {
+            it.copy(
+                url = Links.mergeMagnets(magnet, it.url),
+                fileName = if (it.files.isEmpty() && it.torrentFile == null) Links.magnetName(magnet) ?: it.fileName else it.fileName,
+                status = if (start && (it.status == Status.PAUSED || it.status == Status.FAILED)) Status.QUEUED else it.status,
+                error = if (start) null else it.error,
+            )
+        } ?: return existing
+        scope.launch(Dispatchers.IO) { torrents.update(item) }
+        schedule()
+        return item
+    }
+
+    /** Downloads a finished (or stopped) torrent again, with the folder and Wi-Fi choice from the dialog. */
+    fun redownloadTorrent(id: Long, url: String, options: Options) {
+        val s = store.settings.value
+        val folder = if (options.useDefaultFolder) s.defaultFolder else options.folder
+        store.update(id) { it.copy(url = url.trim(), folder = folder, wifiOnly = options.wifiOnly) }
+        folder?.let { rememberFolder(it) }
+        restart(id)
+        if (!options.start) pause(id)
+    }
+
     /** Keeps the last 5 picked folders for the dialog's history button. */
     fun rememberFolder(folder: String) {
         store.editSettings { it.copy(recentFolders = (listOf(folder) + it.recentFolders.filter { f -> f != folder }).take(5)) }
@@ -123,20 +158,48 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
         return client.newBuilder().proxy(java.net.Proxy(type, java.net.InetSocketAddress.createUnresolved(s.proxyHost.trim(), s.proxyPort))).build()
     }
 
+    /** What came of opening a .torrent file: a new entry, or one that was already listed. */
+    data class TorrentAdded(val item: DownloadItem, val alreadyListed: Boolean)
+
     /** Adds a .torrent file the user picked or shared. */
-    suspend fun addTorrentFile(uri: Uri): DownloadItem {
+    suspend fun addTorrentFile(uri: Uri): TorrentAdded {
         val bytes = withContext(Dispatchers.IO) {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Couldn't read that file")
         }
         if (bytes.size > 20 * 1024 * 1024) throw IOException("That file is too big to be a .torrent file")
-        val (name, hash, size) = torrents.readTorrentFile(bytes)
-        store.items.value.firstOrNull { it.infoHash == hash }?.let { throw IOException("“$name” is already in your list") }
+        val (name, hash, hashes, size) = torrents.readTorrentFile(bytes)
+        torrents.findInList(hashes)?.let { return TorrentAdded(attachTorrentFile(it, bytes, size), alreadyListed = true) }
         val item = store.add { id ->
             val copy = File(torrents.torrentFiles, "$id.torrent").apply { writeBytes(bytes) }
-            DownloadItem(id = id, kind = Kind.TORRENT, url = name, fileName = name, size = size, infoHash = hash, torrentFile = copy.absolutePath)
+            DownloadItem(id = id, kind = Kind.TORRENT, url = name, fileName = name, size = size, infoHash = hash, altHashes = hashes, torrentFile = copy.absolutePath)
         }
         schedule()
-        return item
+        return TorrentAdded(item, alreadyListed = false)
+    }
+
+    /**
+     * A .torrent file for a torrent that's already listed (added as a magnet link, say): the
+     * entry keeps the file, which brings its trackers and file list, and carries on.
+     */
+    private fun attachTorrentFile(existing: DownloadItem, bytes: ByteArray, size: Long): DownloadItem {
+        if (existing.status == Status.DONE) return existing
+        // The same file again: there's nothing new in it, so just carry on if it had stopped.
+        if (existing.torrentFile?.let { File(it).isFile } == true) {
+            resume(existing.id)
+            return existing
+        }
+        val copy = File(torrents.torrentFiles, "${existing.id}.torrent").apply { writeBytes(bytes) }
+        val wasActive = existing.active
+        // Restart it from the file. What's already downloaded is kept and checked, not fetched again.
+        if (wasActive) pause(existing.id)
+        scope.launch(Dispatchers.IO) {
+            torrents.detach(existing.id)
+            store.update(existing.id) {
+                it.copy(torrentFile = copy.absolutePath, size = if (it.size > 0) it.size else size, status = Status.QUEUED, error = null)
+            }
+            schedule()
+        }
+        return existing
     }
 
     // ---- Controls ----
@@ -162,8 +225,8 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
             output.delete(item.target)
             store.update(id) { it.copy(status = Status.QUEUED, parts = emptyList(), downloaded = 0, target = null, size = -1, error = null, finishedAt = 0) }
         } else {
-            torrents.remove(item)
-            store.update(id) { it.copy(status = Status.QUEUED, downloaded = 0, error = null, finishedAt = 0, exported = false, infoHash = if (it.torrentFile != null) it.infoHash else null) }
+            torrents.remove(item, keepTorrentFile = true)
+            store.update(id) { it.copy(status = Status.QUEUED, downloaded = 0, error = null, finishedAt = 0, exported = false, files = emptyList(), infoHash = if (it.torrentFile != null) it.infoHash else null) }
         }
         schedule()
     }

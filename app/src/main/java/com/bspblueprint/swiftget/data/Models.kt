@@ -54,6 +54,8 @@ data class DownloadItem(
     val validator: String? = null,
     // Torrent only.
     val infoHash: String? = null,
+    /** The other hashes the same torrent answers to (hybrid torrents have two), so a magnet link for it is recognised. */
+    val altHashes: List<String> = emptyList(),
     /** Copy of the .torrent file in the app's storage, for torrents added from a file. */
     val torrentFile: String? = null,
     val peers: Int = 0,
@@ -121,4 +123,36 @@ data class Live(
     val partLength: List<Long> = emptyList(),
     /** A short line such as "Waiting for Wi-Fi". */
     val note: String? = null,
+    /** What a running torrent is doing, for its details page. */
+    val torrent: TorrentStats? = null,
+)
+
+/** One place a torrent asks for peers, and how that went. */
+data class TrackerState(val url: String, val state: String)
+
+/** One phone or computer a torrent is connected to. */
+data class PeerLine(val address: String, val app: String, val down: Long, val up: Long, val progress: Float)
+
+/** A running torrent's numbers, read once a second. -1 means not known. */
+data class TorrentStats(
+    val upSpeed: Long = 0L,
+    val peers: Int = 0,
+    val seeds: Int = 0,
+    /** Seeds and downloaders the trackers say exist, connected or not. */
+    val swarmSeeds: Int = -1,
+    val swarmPeers: Int = -1,
+    /** Addresses found so far that could be connected to. */
+    val knownPeers: Int = 0,
+    val piecesDone: Int = 0,
+    val pieces: Int = 0,
+    val pieceSize: Int = 0,
+    /** How much of each stretch of the torrent is here (0 to 1), for the piece map. */
+    val pieceMap: List<Float> = emptyList(),
+    /** Full copies of the torrent among connected peers. */
+    val copies: Float = -1f,
+    val downloadedTotal: Long = 0L,
+    val uploadedTotal: Long = 0L,
+    val activeSeconds: Long = 0L,
+    val trackers: List<TrackerState> = emptyList(),
+    val topPeers: List<PeerLine> = emptyList(),
 )

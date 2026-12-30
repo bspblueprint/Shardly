@@ -55,6 +55,29 @@ class LinksTest {
     }
 
     @Test
+    fun sameTorrentInTwoLinksIsRecognised() {
+        val hex = "0123456789abcdef0123456789abcdef01234567"
+        assertEquals(listOf(hex), Links.magnetHashes("magnet:?xt=urn:btih:${hex.uppercase()}&dn=a"))
+        // The same hash written in base32.
+        assertEquals(listOf(hex), Links.magnetHashes("magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH"))
+        val v2 = "a".repeat(64)
+        assertEquals(listOf(hex, "a".repeat(40)), Links.magnetHashes("magnet:?xt=urn:btih:$hex&xt=urn:btmh:1220$v2"))
+        assertEquals(emptyList<String>(), Links.magnetHashes("https://a.com/x"))
+    }
+
+    @Test
+    fun aNewerMagnetKeepsTheOlderTrackers() {
+        val hex = "0123456789abcdef0123456789abcdef01234567"
+        val old = "magnet:?xt=urn:btih:$hex&dn=Old&tr=http%3A%2F%2Fa.example%2Fannounce&tr=udp%3A%2F%2Fb.example%3A80"
+        val new = "magnet:?xt=urn:btih:${hex.uppercase()}&dn=New&tr=udp://b.example:80&tr=udp://c.example:80"
+        val merged = Links.mergeMagnets(new, old)
+        assertEquals(listOf("udp://b.example:80", "udp://c.example:80", "http://a.example/announce"), Links.magnetTrackers(merged))
+        assertEquals("New", Links.magnetName(merged))
+        assertEquals(listOf(hex), Links.magnetHashes(merged))
+        assertEquals(new, Links.mergeMagnets(new, "My file.torrent name"))
+    }
+
+    @Test
     fun uniqueNames() {
         val taken = setOf("a.zip", "a (2).zip")
         assertEquals("a (3).zip", Links.unique("a.zip") { it in taken })

@@ -194,7 +194,7 @@ fun DownloadCard(
                     }
                     val extra = when {
                         item.kind == Kind.HTTP && item.parts.size > 1 -> "${item.parts.size} parts"
-                        item.kind == Kind.TORRENT && running -> "${item.peers} peers · ${item.seeds} seeds"
+                        item.kind == Kind.TORRENT && running -> torrentLine(item, live?.torrent)
                         else -> null
                     }
                     extra?.let {

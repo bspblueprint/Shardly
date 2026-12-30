@@ -4,7 +4,9 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.FileStorage
+import org.libtorrent4j.InfoHash
 import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -13,9 +15,15 @@ import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.load_torrent_limits
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.io.IOException
+
+/** What a .torrent file says it holds. */
+data class TorrentFileInfo(val name: String, val hash: String, val hashes: List<String>, val size: Long)
 
 /**
  * Torrents, through libtorrent (the engine inside qBittorrent and Deluge). Files download into
@@ -23,12 +31,34 @@ import java.io.IOException
  * torrent is complete its files are copied to Download/Shardly, where other apps see them.
  * Sharing back to others (seeding) stops when the torrent is done, unless Settings says
  * otherwise.
+ *
+ * Every call into the engine holds [lock], so a torrent is never removed (or the engine stopped)
+ * while another thread is still reading it. Reading a removed torrent closes the whole app.
  */
-class TorrentEngine(context: Context, private val store: Store, private val output: Output) {
+class TorrentEngine(
+    context: Context,
+    private val store: Store,
+    private val output: Output,
+    /** Extra engine settings; tests use it to keep the engine on this computer only. */
+    private val tune: (SettingsPack) -> Unit = {},
+) {
     private val root = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
     val torrentFiles = File(context.filesDir, "torrent-files").apply { mkdirs() }
     private var session: SessionManager? = null
     private val lock = Any()
+
+    /** Which torrent each running entry is using, so two entries never work on the same one. */
+    private class Claim(var hashes: Set<String>)
+    private val claims = HashMap<Long, Claim>()
+
+    /** Lists from before magnet links updated their entry can hold one torrent twice. Call with [lock] held. */
+    private fun claim(id: Long, mine: Claim) {
+        claims.entries.firstOrNull { it.key != id && it.value.hashes.any { h -> h in mine.hashes } }?.let {
+            val name = store.get(it.key)?.fileName ?: "another entry"
+            throw DownloadFailed("This torrent is already downloading as “$name”. You can remove this extra entry.")
+        }
+        claims[id] = mine
+    }
 
     private fun session(): SessionManager = synchronized(lock) {
         session ?: SessionManager(false).also { s ->
@@ -38,6 +68,7 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
                 .connectionsLimit(200)
             pack.setEnableDht(true)
             pack.setEnableLsd(true)
+            tune(pack)
             s.start(SessionParams(pack))
             session = s
         }
@@ -45,74 +76,237 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
 
     fun saveDir(id: Long) = File(root, id.toString())
 
-    /** Checks a .torrent file and keeps a copy. Returns (name, info hash, total size). */
-    suspend fun readTorrentFile(bytes: ByteArray): Triple<String, String, Long> = withContext(Dispatchers.IO) {
+    /** Checks a .torrent file and reads its name, hashes and size. */
+    suspend fun readTorrentFile(bytes: ByteArray): TorrentFileInfo = withContext(Dispatchers.IO) {
         val ti = runCatching { TorrentInfo(bytes) }.getOrElse { throw DownloadFailed("That isn't a valid .torrent file") }
-        Triple(ti.name(), ti.infoHash().toHex(), ti.totalSize())
+        TorrentFileInfo(ti.name(), ti.infoHash().toHex(), hex(ti.infoHashes()), ti.totalSize())
     }
 
-    private fun find(hash: String): TorrentHandle? =
-        session?.find(Sha1Hash.parseHex(hash))?.takeIf { it.isValid }
+    private fun hex(h: InfoHash): List<String> =
+        listOfNotNull(h.best.toHex(), if (h.hasV1()) h.v1.toHex() else null).distinct()
+
+    /** Every hash [item] is known by: from the engine, its magnet link and its .torrent file. */
+    fun hashesOf(item: DownloadItem): Set<String> {
+        val out = LinkedHashSet<String>()
+        item.infoHash?.let { out += it.lowercase() }
+        out += item.altHashes
+        out += Links.magnetHashes(item.url)
+        if (item.torrentFile != null && item.altHashes.isEmpty()) {
+            runCatching { out += hex(TorrentInfo(File(item.torrentFile)).infoHashes()) }
+        }
+        return out
+    }
+
+    /** The torrent already in the list that is the same one as [hashes], if any. */
+    fun findInList(hashes: Collection<String>): DownloadItem? {
+        if (hashes.isEmpty()) return null
+        return store.items.value.firstOrNull { it.kind == Kind.TORRENT && hashesOf(it).any { h -> h in hashes } }
+    }
+
+    private fun find(hashes: Collection<String>): TorrentHandle? {
+        val s = session ?: return null
+        return hashes.asSequence().mapNotNull { s.find(Sha1Hash.parseHex(it)) }.firstOrNull { it.isValid }
+    }
+
+    private fun savePath(h: TorrentHandle): String =
+        h.status(TorrentHandle.QUERY_SAVE_PATH).swig().save_path
+
+    /**
+     * Adds a .torrent file with everything in it. The engine's own "add by torrent info" drops
+     * the file's tracker and web addresses, and without them it often finds nobody to
+     * download from.
+     */
+    private fun addFromFile(s: SessionManager, file: File, dir: File) {
+        val ec = error_code()
+        val params = libtorrent.load_torrent_file(file.absolutePath, ec, load_torrent_limits())
+        if (ec.value() != 0) throw DownloadFailed("The .torrent file can't be read: " + ec.message())
+        params.setSave_path(dir.absolutePath)
+        s.swig().async_add_torrent(params)
+    }
+
+    /** Gives a torrent that is already in the engine the trackers and web addresses of a magnet link. */
+    private fun addSources(h: TorrentHandle, magnet: String) {
+        val have = h.trackers().map { it.url() }.toSet()
+        val new = Links.magnetTrackers(magnet).filter { it !in have }
+        new.forEach { h.addTracker(AnnounceEntry(it)) }
+        Links.magnetWebSeeds(magnet).forEach { h.addUrlSeed(it) }
+        if (new.isNotEmpty()) h.forceReannounce()
+    }
+
+    /** A new link for a torrent in the list: if the engine has it, start using it at once. */
+    fun update(item: DownloadItem) = synchronized(lock) {
+        find(hashesOf(item))?.let { h -> addSources(h, item.url) }
+        Unit
+    }
 
     /** Runs one torrent until it is complete. A pause cancels the coroutine. */
     suspend fun run(id: Long, awaitNetwork: suspend () -> Unit, live: (Live) -> Unit) = withContext(Dispatchers.IO) {
         awaitNetwork()
         var item = store.get(id) ?: return@withContext
-        val s = session()
-        val dir = saveDir(id).apply { mkdirs() }
-        var hash = item.infoHash
-        var handle = hash?.let { find(it) }
-        if (handle == null) {
-            if (item.torrentFile != null) {
-                val ti = TorrentInfo(File(item.torrentFile!!))
-                hash = ti.infoHash().toHex()
-                s.download(ti, dir)
-            } else {
-                hash = org.libtorrent4j.AddTorrentParams.parseMagnetUri(item.url).infoHashes.best.toHex()
-                s.download(item.url, dir, torrent_flags_t())
-            }
-            item = store.update(id) { it.copy(infoHash = hash) } ?: return@withContext
+        val claim = Claim(hashesOf(item))
+        synchronized(lock) { claim(id, claim) }
+        try {
+            download(item, claim, live)
+        } finally {
+            synchronized(lock) { if (claims[id] === claim) claims.remove(id) }
         }
+    }
+
+    private suspend fun download(start: DownloadItem, claim: Claim, live: (Live) -> Unit) {
+        val id = start.id
+        var item = start
+        val dir = saveDir(id).apply { mkdirs() }
+        var hashes: Set<String> = claim.hashes
+        synchronized(lock) {
+            val s = session()
+            var existing = find(hashes)
+            // Left over from another entry for this torrent: its files are in that entry's folder.
+            if (existing != null && savePath(existing) != dir.absolutePath) {
+                s.remove(existing)
+                existing = null
+            }
+            if (existing == null) {
+                val file = item.torrentFile?.let { File(it) }?.takeIf { it.isFile }
+                if (file != null) {
+                    addFromFile(s, file, dir)
+                } else if (Links.isMagnet(item.url)) {
+                    s.download(item.url, dir, torrent_flags_t())
+                    hashes = hashes + org.libtorrent4j.AddTorrentParams.parseMagnetUri(item.url).infoHashes.best.toHex()
+                } else {
+                    throw DownloadFailed("The saved .torrent file is missing. Open the .torrent file again.")
+                }
+            }
+        }
+        item = store.update(id) { it.copy(infoHash = it.infoHash ?: hashes.firstOrNull()) } ?: return
+
         var missing = 0
-        var resumed = false
+        var started = false
+        var ticks = 0
         try {
             while (true) {
-                handle = find(hash!!)
-                if (handle == null) {
+                val tick = synchronized(lock) {
+                    val handle = find(hashes) ?: return@synchronized null
+                    if (!started) {
+                        handle.resume()
+                        // A .torrent item that was later given a magnet link: use that link's trackers too.
+                        store.get(id)?.let { addSources(handle, it.url) }
+                        started = true
+                    }
+                    read(handle, ticks)
+                }
+                if (tick == null) {
                     if (++missing > 120) throw DownloadFailed("The torrent engine couldn't add this torrent")
                     delay(500)
                     continue
                 }
-                if (!resumed) { handle.resume(); resumed = true }
-                val st: TorrentStatus = handle.status()
-                if (st.errorCode().isError) throw DownloadFailed("Torrent error: " + st.errorCode().message)
-                val meta = st.hasMetadata()
-                val files = if (meta) filesOf(handle) else emptyList()
+                missing = 0
+                ticks++
+                tick.error?.let { throw DownloadFailed("Torrent error: $it") }
+                if (tick.hashes.isNotEmpty() && !hashes.containsAll(tick.hashes)) {
+                    hashes = hashes + tick.hashes
+                    claim.hashes = hashes
+                    synchronized(lock) { claim(id, claim) }
+                }
                 store.update(id) {
                     it.copy(
-                        fileName = if (meta && st.name().isNotBlank()) st.name() else it.fileName,
-                        size = if (meta) st.totalWanted() else -1,
-                        downloaded = st.totalWantedDone(),
-                        peers = st.numPeers(),
-                        seeds = st.numSeeds(),
-                        uploaded = st.allTimeUpload(),
-                        files = files,
+                        fileName = tick.name ?: it.fileName,
+                        size = if (tick.hasMetadata) tick.wanted else it.size,
+                        downloaded = tick.done,
+                        peers = tick.stats.peers,
+                        seeds = tick.stats.seeds,
+                        uploaded = tick.stats.uploadedTotal,
+                        files = tick.files,
+                        altHashes = (it.altHashes + tick.hashes).distinct(),
                     )
                 }
-                val note = when (st.state()) {
-                    TorrentStatus.State.DOWNLOADING_METADATA -> "Finding peers and reading the torrent's file list…"
-                    TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> "Checking pieces already saved…"
-                    else -> null
-                }
-                live(Live(speed = st.downloadPayloadRate().toLong(), note = note))
-                if (meta && (st.isFinished || st.isSeeding) && st.totalWanted() > 0 && st.totalWantedDone() >= st.totalWanted()) break
+                live(Live(speed = tick.speed, note = tick.note, torrent = tick.stats))
+                if (tick.complete) break
                 delay(1000)
             }
-            finish(id, handle!!)
+            finish(id, hashes)
         } catch (e: kotlinx.coroutines.CancellationException) {
-            find(hash!!)?.pause()
+            // Pause only if nothing has started this torrent again meanwhile.
+            synchronized(lock) { if (store.get(id)?.status != Status.RUNNING) find(hashes)?.pause() }
             throw e
         }
+    }
+
+    private class Tick(
+        val name: String?, val hasMetadata: Boolean, val wanted: Long, val done: Long, val speed: Long,
+        val note: String?, val error: String?, val complete: Boolean, val files: List<TorrentFile>,
+        val hashes: List<String>, val stats: TorrentStats,
+    )
+
+    /** One reading of a torrent. Call with [lock] held. */
+    private fun read(handle: TorrentHandle, tick: Int): Tick {
+        val st: TorrentStatus = handle.status(
+            TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_PIECES).or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES),
+        )
+        val meta = st.hasMetadata()
+        val state = st.state()
+        val info = if (meta) handle.torrentFile() else null
+        val files = if (meta) filesOf(handle) else emptyList()
+        val pieces = info?.numPieces() ?: 0
+        val bits = st.pieces()
+        val map = if (pieces > 0 && bits.size() >= pieces) pieceMap(pieces) { bits.getBit(it) } else emptyList()
+        val trackers = handle.trackers().take(12).map { t ->
+            // One answer per network (IPv4 and IPv6, say); one of them still trying or working is enough.
+            val ends = t.endpoints().map { it.infohashV1() }
+            val problem = ends.firstOrNull { it.fails() > 0 && it.message().isNotBlank() }?.message()
+            TrackerState(
+                t.url(),
+                when {
+                    t.isVerified -> "Working"
+                    ends.isEmpty() || ends.any { it.fails().toInt() == 0 } -> "Asking…"
+                    problem != null -> "Not answering: $problem"
+                    else -> "Not answering"
+                },
+            )
+        }
+        val peers = handle.peerInfo()
+            .map { PeerLine(it.ip() ?: "", it.client() ?: "", it.downSpeed().toLong(), it.upSpeed().toLong(), it.progress()) }
+            .sortedByDescending { it.down + it.up }
+            .take(5)
+        val stats = TorrentStats(
+            upSpeed = st.uploadPayloadRate().toLong(),
+            peers = st.numPeers(),
+            seeds = st.numSeeds(),
+            swarmSeeds = st.numComplete(),
+            swarmPeers = st.numIncomplete(),
+            knownPeers = st.listPeers(),
+            piecesDone = st.numPieces(),
+            pieces = pieces,
+            pieceSize = info?.pieceLength() ?: 0,
+            pieceMap = map,
+            copies = if (st.state() == TorrentStatus.State.DOWNLOADING) st.distributedCopies() else -1f,
+            downloadedTotal = st.allTimeDownload(),
+            uploadedTotal = st.allTimeUpload(),
+            activeSeconds = st.activeDuration() / 1000,
+            trackers = trackers,
+            topPeers = peers,
+        )
+        val note = when (state) {
+            TorrentStatus.State.DOWNLOADING_METADATA ->
+                if (st.numPeers() == 0 && tick > 30) "No peers found yet. The link may have no one sharing it now, or this network blocks torrents."
+                else "Finding peers and reading the torrent's file list…"
+            TorrentStatus.State.CHECKING_FILES, TorrentStatus.State.CHECKING_RESUME_DATA -> "Checking pieces already saved…"
+            TorrentStatus.State.DOWNLOADING ->
+                if (st.numPeers() == 0 && tick > 30) "No peers found yet. No one may be sharing it now, or this network blocks torrents." else null
+            else -> null
+        }
+        return Tick(
+            name = if (meta) st.name().ifBlank { info?.name().orEmpty() }.ifBlank { null } else null,
+            hasMetadata = meta,
+            wanted = st.totalWanted(),
+            done = st.totalWantedDone(),
+            speed = st.downloadPayloadRate().toLong(),
+            note = note,
+            error = st.errorCode().let { if (it.isError) it.message else null },
+            complete = meta && (st.isFinished || st.isSeeding) && st.totalWanted() > 0 && st.totalWantedDone() >= st.totalWanted(),
+            files = files,
+            hashes = if (meta) info?.let { hex(it.infoHashes()) }.orEmpty() else emptyList(),
+            stats = stats,
+        )
     }
 
     private fun filesOf(h: TorrentHandle): List<TorrentFile> {
@@ -128,27 +322,28 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
         runCatching { fs.fileFlags(i).and_(FileStorage.FLAG_PAD_FILE).non_zero() }.getOrDefault(false)
 
     /** Copies the files to Download/Shardly, then stops sharing unless seeding is on. */
-    private fun finish(id: Long, h: TorrentHandle) {
+    private fun finish(id: Long, hashes: Set<String>) {
         val dir = saveDir(id)
-        val fs = h.torrentFile()?.files()
+        val item = store.get(id) ?: return
+        // Read what's needed first, so the copying below (which can take long) doesn't hold the lock.
+        val (name, paths) = synchronized(lock) {
+            val h = find(hashes) ?: return
+            val fs = h.torrentFile()?.files()
+            val paths = if (fs == null) emptyList() else (0 until fs.numFiles()).filterNot { isPad(fs, it) }.map { fs.filePath(it) }
+            (h.torrentFile()?.name() ?: item.fileName) to paths
+        }
         var first: Output.Target? = null
         var count = 0
-        val item = store.get(id)
-        val folder = item?.folder
+        val folder = item.folder
         val base = if (folder == null && store.settings.value.sortByType) "Torrents" else null
-        if (fs != null) {
-            for (i in 0 until fs.numFiles()) {
-                if (isPad(fs, i)) continue
-                val rel = fs.filePath(i)
-                val src = File(dir, rel)
-                if (!src.exists()) continue
-                val sub = listOfNotNull(base, rel.substringBeforeLast('/', "").ifBlank { null }).joinToString("/").ifBlank { null }
-                val t = try { output.export(src, sub, folder) } catch (e: Exception) { throw IOException("Couldn't copy ${src.name} to ${Output.folderLabel(folder)}: ${e.message}") }
-                if (first == null) first = t
-                count++
-            }
+        for (rel in paths) {
+            val src = File(dir, rel)
+            if (!src.exists()) continue
+            val sub = listOfNotNull(base, rel.substringBeforeLast('/', "").ifBlank { null }).joinToString("/").ifBlank { null }
+            val t = try { output.export(src, sub, folder) } catch (e: Exception) { throw IOException("Couldn't copy ${src.name} to ${Output.folderLabel(folder)}: ${e.message}") }
+            if (first == null) first = t
+            count++
         }
-        val name = h.status().name()
         val seed = store.settings.value.seedAfterDone
         store.update(id) {
             it.copy(
@@ -165,33 +360,69 @@ class TorrentEngine(context: Context, private val store: Store, private val outp
                 error = null,
             )
         }
-        if (!seed && (folder != null || android.os.Build.VERSION.SDK_INT >= 29)) {
-            session?.remove(h)
-            dir.deleteRecursively()
-        } else if (!seed) {
-            h.pause()
+        synchronized(lock) {
+            val h = find(hashes)
+            if (!seed && (folder != null || android.os.Build.VERSION.SDK_INT >= 29)) {
+                h?.let { session?.remove(it) }
+                dir.deleteRecursively()
+            } else if (!seed) {
+                h?.pause()
+            }
         }
         stopIfIdle()
     }
 
     fun pause(id: Long) {
-        store.get(id)?.infoHash?.let { find(it)?.pause() }
+        val item = store.get(id) ?: return
+        val hashes = hashesOf(item)
+        synchronized(lock) { find(hashes)?.pause() }
     }
 
-    fun remove(item: DownloadItem) {
-        item.infoHash?.let { hash -> find(hash)?.let { h -> session?.remove(h, SessionHandle.DELETE_FILES) } }
+    /** Takes a torrent out of the engine but keeps what it has downloaded, so it can be added afresh. */
+    fun detach(id: Long) {
+        val item = store.get(id) ?: return
+        val hashes = hashesOf(item)
+        synchronized(lock) { find(hashes)?.let { session?.remove(it) } }
+    }
+
+    /**
+     * Takes a torrent out of the engine and deletes its half-downloaded pieces. [keepTorrentFile]
+     * is for starting it again. If another entry is the same torrent, the engine keeps it.
+     */
+    fun remove(item: DownloadItem, keepTorrentFile: Boolean = false) {
+        val hashes = hashesOf(item)
+        synchronized(lock) {
+            val inUse = claims.any { it.key != item.id && it.value.hashes.any { h -> h in hashes } }
+            if (!inUse) find(hashes)?.let { h ->
+                if (savePath(h) == saveDir(item.id).absolutePath) session?.remove(h, SessionHandle.DELETE_FILES) else session?.remove(h)
+            }
+        }
         saveDir(item.id).deleteRecursively()
-        item.torrentFile?.let { File(it).delete() }
+        if (!keepTorrentFile) item.torrentFile?.let { File(it).delete() }
         stopIfIdle()
     }
 
     /** Stops the engine when nothing is downloading or sharing, to save battery. */
-    fun stopIfIdle() {
+    fun stopIfIdle() = synchronized(lock) {
         val anyActive = store.items.value.any { it.kind == Kind.TORRENT && it.active }
         val seeding = store.settings.value.seedAfterDone && store.items.value.any { it.kind == Kind.TORRENT && it.status == Status.DONE }
-        if (!anyActive && !seeding) synchronized(lock) {
+        if (!anyActive && !seeding) {
             session?.let { s -> runCatching { s.stop() } }
             session = null
+        }
+    }
+
+    companion object {
+        private const val MAP_CELLS = 120
+
+        /** Squeezes [pieces] yes/no pieces into at most [MAP_CELLS] shares, in order. */
+        fun pieceMap(pieces: Int, have: (Int) -> Boolean): List<Float> {
+            val cells = minOf(pieces, MAP_CELLS)
+            return List(cells) { c ->
+                val from = (c.toLong() * pieces / cells).toInt()
+                val to = ((c + 1L) * pieces / cells).toInt()
+                (from until to).count(have).toFloat() / (to - from)
+            }
         }
     }
 }

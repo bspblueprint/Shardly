@@ -1,0 +1,194 @@
+package com.bspblueprint.swiftget.data
+
+import android.content.Context
+import android.content.ContextWrapper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.libtorrent
+import java.io.File
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
+
+/**
+ * Real torrent downloads on this computer: a second copy of the engine shares a few files of
+ * random bytes (nobody's content), and a tiny tracker introduces the two.
+ */
+class TorrentEngineTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val tracker = MockWebServer()
+    private val seeder = SessionManager(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private lateinit var pack: File
+    private lateinit var torrent: ByteArray
+
+    private fun localOnly(p: SettingsPack, port: Int) {
+        p.listenInterfaces("127.0.0.1:$port")
+        p.setEnableDht(false)
+        p.setEnableLsd(false)
+    }
+
+    @Before
+    fun share() {
+        val ports = ConcurrentHashMap.newKeySet<Int>()
+        tracker.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val port = request.requestUrl?.queryParameter("port")?.toInt() ?: return MockResponse().setResponseCode(404)
+                val others = ports.filter { it != port }
+                ports.add(port)
+                val body = Buffer().writeUtf8("d8:intervali2e12:min intervali1e5:peers${others.size * 6}:")
+                others.forEach { body.write(byteArrayOf(127, 0, 0, 1)).writeShort(it) }
+                return MockResponse().setBody(body.writeUtf8("e"))
+            }
+        }
+        tracker.start(InetAddress.getByName("127.0.0.1"), 0)
+
+        pack = File(tmp.newFolder("seed"), "Test pack")
+        listOf("one.bin" to 600_000, "sub/two.bin" to 400_000).forEachIndexed { i, (name, size) ->
+            File(pack, name).apply { parentFile!!.mkdirs(); writeBytes(Random(i).nextBytes(size)) }
+        }
+        torrent = TorrentBuilder().path(pack).addTracker(trackerUrl()).generate().entry().bencode()
+
+        val settings = SettingsPack()
+        localOnly(settings, 46881)
+        seeder.start(SessionParams(settings))
+        val file = tmp.newFile("seed.torrent").apply { writeBytes(torrent) }
+        val params = libtorrent.load_torrent_file(file.absolutePath)
+        params.setSave_path(pack.parentFile!!.absolutePath)
+        seeder.swig().async_add_torrent(params)
+        // The tracker must know the seeder first, or a downloader waits minutes to ask again.
+        val deadline = System.currentTimeMillis() + 30_000
+        while (ports.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertTrue("the seeder never announced", ports.isNotEmpty())
+    }
+
+    @After
+    fun stop() {
+        seeder.stop()
+        tracker.shutdown()
+        scope.cancel()
+    }
+
+    private fun trackerUrl() = "http://127.0.0.1:${tracker.port}/announce"
+
+    private class Phone(val store: Store, val engine: TorrentEngine)
+
+    private fun phone(): Phone {
+        val home = tmp.newFolder("phone")
+        val context: Context = object : ContextWrapper(null) {
+            override fun getFilesDir() = File(home, "files").apply { mkdirs() }
+            override fun getExternalFilesDir(type: String?) = File(home, "external").apply { mkdirs() }
+        }
+        val store = Store(File(home, "files").apply { mkdirs() }, scope)
+        val engine = TorrentEngine(context, store, Output(context)) { localOnly(it, 46891) }
+        return Phone(store, engine)
+    }
+
+    private fun Phone.addFile(): DownloadItem {
+        val info = TorrentInfo(torrent)
+        return store.add { id ->
+            val copy = File(engine.torrentFiles, "$id.torrent").apply { writeBytes(torrent) }
+            DownloadItem(id = id, kind = Kind.TORRENT, url = info.name(), fileName = info.name(), infoHash = info.infoHash().toHex(), torrentFile = copy.absolutePath, status = Status.RUNNING)
+        }
+    }
+
+    private fun Phone.download(item: DownloadItem) = runBlocking {
+        withTimeout(60_000) { engine.run(item.id, {}) {} }
+    }
+
+    private fun Phone.assertSameFiles(item: DownloadItem) {
+        for (name in listOf("one.bin", "sub/two.bin")) {
+            assertArrayEquals(File(pack, name).readBytes(), File(engine.saveDir(item.id), "Test pack/$name").readBytes())
+        }
+    }
+
+    @Test
+    fun torrentFileFindsPeersThroughItsTrackerAndFinishes() {
+        val phone = phone()
+        val item = phone.addFile()
+        phone.download(item)
+        val done = phone.store.get(item.id)!!
+        assertEquals(Status.DONE, done.status)
+        assertEquals("Test pack", done.fileName)
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun magnetLinkDownloadsAndIsRecognisedAsTheSameTorrent() {
+        val phone = phone()
+        val info = TorrentInfo(torrent)
+        val magnet = "magnet:?xt=urn:btih:${info.infoHash().toHex()}&tr=" + java.net.URLEncoder.encode(trackerUrl(), "UTF-8")
+        val item = phone.store.add { id -> DownloadItem(id = id, kind = Kind.TORRENT, url = magnet, fileName = "Torrent", status = Status.RUNNING) }
+        // Before the engine has seen it, the link alone says which torrent it is.
+        assertEquals(item.id, phone.engine.findInList(Links.magnetHashes(magnet))?.id)
+        phone.download(item)
+        val done = phone.store.get(item.id)!!
+        assertEquals("Test pack", done.fileName)
+        // A hybrid torrent is found by either of its two hashes.
+        info.infoHashes().let { h ->
+            assertEquals(item.id, phone.engine.findInList(listOf(h.best.toHex()))?.id)
+            if (h.hasV1()) assertEquals(item.id, phone.engine.findInList(listOf(h.v1.toHex()))?.id)
+        }
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun startingAgainKeepsTheTorrentFile() {
+        val phone = phone()
+        val item = phone.addFile()
+        phone.engine.remove(phone.store.get(item.id)!!, keepTorrentFile = true)
+        assertTrue(File(item.torrentFile!!).isFile)
+        phone.download(item)
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun aSecondCopyInTheListIsStoppedInsteadOfSharingTheFirstOnes() {
+        val phone = phone()
+        val items = listOf(phone.addFile(), phone.addFile())
+        val results = runBlocking {
+            withTimeout(60_000) {
+                items.map { item -> async(Dispatchers.IO) { runCatching { phone.engine.run(item.id, {}) {} } } }.awaitAll()
+            }
+        }
+        val failures = results.mapNotNull { it.exceptionOrNull() }
+        assertEquals("one runs, one is stopped: $results", 1, failures.size)
+        assertTrue("got ${failures[0]}", failures[0] is DownloadFailed)
+        phone.assertSameFiles(items[results.indexOfFirst { it.isSuccess }])
+    }
+
+    @Test
+    fun pieceMapSqueezesPiecesIntoCells() {
+        assertEquals(listOf(1f, 0f, 1f), TorrentEngine.pieceMap(3) { it != 1 })
+        val map = TorrentEngine.pieceMap(1000) { it < 500 }
+        assertEquals(120, map.size)
+        assertEquals(1f, map.first())
+        assertEquals(0f, map.last())
+    }
+}
