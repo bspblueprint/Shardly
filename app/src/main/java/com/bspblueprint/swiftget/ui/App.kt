@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import com.bspblueprint.swiftget.data.DownloadItem
+import com.bspblueprint.swiftget.data.Kind
 import com.bspblueprint.swiftget.ui.theme.Space
 import com.bspblueprint.swiftget.data.Live
 import androidx.compose.foundation.shape.CircleShape
@@ -103,7 +104,12 @@ fun App(vm: MainViewModel) {
         return
     }
 
-    HomeScreen(
+    // A torrent has a page of its own, with tabs; other downloads open a sheet over the list.
+    val torrent = ui.detailsId?.let { id -> items.firstOrNull { it.id == id && it.kind == Kind.TORRENT } }
+    if (torrent != null) {
+        BackHandler { vm.showDetails(null) }
+        TorrentScreen(torrent, live[torrent.id]?.note, vm, snackbar = { SnackbarHost(snack) })
+    } else HomeScreen(
         items = items,
         live = live,
         filter = ui.filter,
@@ -139,7 +145,7 @@ fun App(vm: MainViewModel) {
         items.firstOrNull { it.id == id }?.let { item -> FileOpsDialog(item, vm, onDismiss = { vm.showFileOps(null) }) }
     }
     ui.detailsId?.let { id ->
-        items.firstOrNull { it.id == id }?.let { item ->
+        items.firstOrNull { it.id == id && it.kind != Kind.TORRENT }?.let { item ->
             DetailsSheet(item = item, live = live[id], vm = vm, onDismiss = { vm.showDetails(null) })
         }
     }

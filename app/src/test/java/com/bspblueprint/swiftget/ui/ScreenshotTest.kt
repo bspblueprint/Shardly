@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.bspblueprint.swiftget.data.AppSettings
 import com.bspblueprint.swiftget.data.DownloadItem
+import com.bspblueprint.swiftget.data.FilePriority
+import com.bspblueprint.swiftget.data.TorrentFile
 import com.bspblueprint.swiftget.data.Kind
 import com.bspblueprint.swiftget.data.Live
 import com.bspblueprint.swiftget.data.Part
@@ -93,12 +95,20 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("build/screenshots/07-about.png")
     }
 
-    @Test @Config(qualifiers = TALL)
-    fun torrentDetails() = shoot("09-torrent-details") {
-        Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(20.dp)) {
-            TorrentDetails(Sample.items[1], Sample.stats, (1.9 * 1024 * 1024).toLong())
-        }
-    }
+    @Composable
+    private fun Torrent(tab: TorrentTab, item: DownloadItem = Sample.torrent) =
+        TorrentPage(item, Sample.stats, note = null, actions = TorrentActions(), startTab = tab)
+
+    @Test fun torrentStatus() = shoot("09-torrent-status") { Torrent(TorrentTab.STATUS) }
+
+    @Test fun torrentFiles() = shoot("10-torrent-files") { Torrent(TorrentTab.FILES) }
+
+    @Test fun torrentTrackers() = shoot("11-torrent-trackers") { Torrent(TorrentTab.TRACKERS) }
+
+    @Test fun torrentPeers() = shoot("12-torrent-peers") { Torrent(TorrentTab.PEERS) }
+
+    @Test @Config(qualifiers = PHONE_NIGHT)
+    fun torrentStatusDark() = shoot("13-torrent-status-dark") { Torrent(TorrentTab.STATUS) }
 
     @Test @Config(qualifiers = "w411dp-h300dp-xxhdpi")
     fun icon() = shoot("08-icon") {
@@ -155,6 +165,8 @@ private object Sample {
 
     val stats = TorrentStats(
         upSpeed = 84 * 1024, peers = 18, seeds = 12, swarmSeeds = 240, swarmPeers = 31, knownPeers = 118,
+        downSpeed = 1946 * 1024, wanted = 754 * MB, done = 312 * MB, hasMetadata = true, seedingSeconds = 0,
+        dht = "Working (312 nodes)", lsd = "On", pex = "On",
         piecesDone = 1248, pieces = 3016, pieceSize = 256 * 1024,
         pieceMap = List(120) { if (it < 44) 1f else if (it % 7 == 0) 0.6f else 0f },
         copies = 12.4f, downloadedTotal = 318 * MB, uploadedTotal = 21 * MB, activeSeconds = 214,
@@ -162,6 +174,16 @@ private object Sample {
         topPeers = listOf(
             PeerLine("203.0.113.7:6881", "qBittorrent 5.0", 620 * 1024, 0, 1f),
             PeerLine("198.51.100.23:51413", "Transmission 4.0", 410 * 1024, 30 * 1024, 0.72f),
+        ),
+    )
+
+    /** A made-up torrent with a few files, one of them skipped. */
+    val torrent = items[1].copy(
+        filePriorities = mapOf(2 to FilePriority.SKIP, 0 to FilePriority.HIGH), sequential = true, downLimit = 2048 * 1024,
+        files = listOf(
+            TorrentFile("Sample pack/debian-13.2.0-amd64-netinst.iso", 754 * MB, 312 * MB, 0),
+            TorrentFile("Sample pack/notes/release-notes.txt", 24 * 1024, 24 * 1024, 1),
+            TorrentFile("Sample pack/notes/checksums.txt", 2 * 1024, 0, 2),
         ),
     )
 
