@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit
  * the rest waiting, and starts the next one whenever one ends. Survives the app being closed:
  * anything that was running carries on when the app opens again.
  */
-class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
+class DownloadEngine(private val context: Context, val scope: CoroutineScope, closedByItself: Boolean = false) {
     val store = Store(context.filesDir, scope)
     val output = Output(context)
     val torrents = TorrentEngine(context, store, output)
@@ -55,10 +55,16 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope) {
     val live: StateFlow<Map<Long, Live>> = _live.asStateFlow()
 
     init {
-        // Downloads that were running when the app closed go back in the queue.
-        store.items.value.filter { it.status == Status.RUNNING }.forEach { item ->
-            store.update(item.id) { it.copy(status = Status.QUEUED) }
+        // Downloads that were running when the app closed go back in the queue. Torrents don't after
+        // a crash: starting the same one again at once could close the app again and again.
+        store.items.value.filter { it.active }.forEach { item ->
+            if (closedByItself && item.kind == Kind.TORRENT) {
+                store.update(item.id) { it.copy(status = Status.PAUSED, error = "Paused because Shardly closed unexpectedly. Tap Resume to try again.") }
+            } else if (item.status == Status.RUNNING) {
+                store.update(item.id) { it.copy(status = Status.QUEUED) }
+            }
         }
+        store.flush()
         schedule()
     }
 

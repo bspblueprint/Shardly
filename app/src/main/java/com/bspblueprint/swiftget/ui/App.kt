@@ -95,6 +95,8 @@ fun App(vm: MainViewModel) {
         ui.message?.let { snack.showSnackbar(it); vm.say(null) }
     }
 
+    ui.crashReport?.let { CrashDialog(it, onClose = vm::closeCrashReport) }
+
     if (ui.showSettings) {
         BackHandler { vm.showSettings(false) }
         SettingsScreen(ui, settings, vm.settingsActions(), onClose = { vm.showSettings(false) })

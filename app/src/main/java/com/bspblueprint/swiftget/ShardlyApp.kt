@@ -15,10 +15,15 @@ class ShardlyApp : Application() {
     lateinit var updater: Updater
         private set
 
+    /** Set when Shardly closed by itself last time, until the screen has shown it. */
+    var crashReport: String? = null
+
     override fun onCreate() {
         super.onCreate()
+        CrashReport.install(this)
         DownloadService.createChannels(this)
-        engine = DownloadEngine(this, scope)
+        crashReport = CrashReport.check(this)
+        engine = DownloadEngine(this, scope, closedByItself = crashReport != null)
         updater = Updater(this)
     }
 }
