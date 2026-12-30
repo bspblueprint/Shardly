@@ -99,7 +99,7 @@ class TorrentEngineTest {
 
     private fun trackerUrl() = "http://127.0.0.1:${tracker.port}/announce"
 
-    private class Phone(val store: Store, val engine: TorrentEngine, val output: Output) {
+    private class Phone(val store: Store, val engine: TorrentEngine) {
         /** The VPN the pretend phone is on; empty for none. On this computer it's just loopback. */
         @Volatile var vpn: List<String> = emptyList()
         @Volatile var note: String? = null
@@ -113,9 +113,8 @@ class TorrentEngineTest {
         }
         val store = Store(File(home, "files").apply { mkdirs() }, scope)
         lateinit var phone: Phone
-        val output = Output(context)
-        val engine = TorrentEngine(context, store, output, vpn = { phone.vpn }) { localOnly(it, 46891) }
-        phone = Phone(store, engine, output)
+        val engine = TorrentEngine(context, store, Output(context), vpn = { phone.vpn }) { localOnly(it, 46891) }
+        phone = Phone(store, engine)
         return phone
     }
 
@@ -307,7 +306,8 @@ class TorrentEngineTest {
         val done = phone.store.get(item.id)!!
         assertEquals(Status.DONE, done.status)
         assertEquals(600_000L, done.size)
-        assertEquals(listOf("one.bin"), phone.output.exported.toList())
+        // Only one file was copied out, so the entry opens that one.
+        assertTrue("copied ${done.target}", done.target!!.endsWith("one.bin"))
         assertArrayEquals(File(pack, "one.bin").readBytes(), File(phone.engine.saveDir(item.id), "Test pack/one.bin").readBytes())
     }
 
@@ -334,7 +334,8 @@ class TorrentEngineTest {
         seeder.resume()
         runBlocking { withTimeout(60_000) { job.await() } }
         phone.assertSameFiles(item)
-        assertEquals(2, phone.output.exported.size)
+        // Two files copied out: the entry points to their folder, not to one of them.
+        assertEquals(null, phone.store.get(item.id)!!.target)
     }
 
     @Test
