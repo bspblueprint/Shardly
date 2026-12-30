@@ -1,6 +1,7 @@
 package com.bspblueprint.swiftget.data
 
 import android.content.Context
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -42,7 +43,8 @@ class TorrentEngine(
     /** Extra engine settings; tests use it to keep the engine on this computer only. */
     private val tune: (SettingsPack) -> Unit = {},
 ) {
-    private val root = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents").apply { mkdirs() }
+    private val sharedRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "torrents")
+    private val privateRoot = File(context.filesDir, "torrents")
     val torrentFiles = File(context.filesDir, "torrent-files").apply { mkdirs() }
     private var session: SessionManager? = null
     private val lock = Any()
@@ -69,12 +71,30 @@ class TorrentEngine(
             pack.setEnableDht(true)
             pack.setEnableLsd(true)
             tune(pack)
-            s.start(SessionParams(pack))
+            // Plain reads and writes for the files. The engine's newer disk code, which this build
+            // of it uses by default, had several crash bugs that were only fixed after it was built.
+            val params = SessionParams(pack)
+            params.setPosixDiskIO()
+            s.start(params)
             session = s
         }
     }
 
-    fun saveDir(id: Long) = File(root, id.toString())
+    /**
+     * Where a torrent's files are written while it downloads. A torrent writes all over its files,
+     * and on newer Android doing that in the app's folder on shared storage can crash the system's
+     * file service, which closes the app a few seconds in. So they go in the app's private storage.
+     * Android 9 and older keep finished files here, and Android 10 and 11 carry on with what an
+     * older version of the app had already started.
+     */
+    fun saveDir(id: Long): File {
+        val shared = File(sharedRoot, id.toString())
+        val useShared = Build.VERSION.SDK_INT < 29 || (Build.VERSION.SDK_INT <= 30 && shared.isDirectory)
+        return if (useShared) shared else File(privateRoot, id.toString())
+    }
+
+    /** Half-downloaded pieces left in shared storage by an older version of the app. */
+    private fun leftover(id: Long) = File(sharedRoot, id.toString()).takeIf { it != saveDir(id) }
 
     /** Checks a .torrent file and reads its name, hashes and size. */
     suspend fun readTorrentFile(bytes: ByteArray): TorrentFileInfo = withContext(Dispatchers.IO) {
@@ -155,6 +175,7 @@ class TorrentEngine(
     private suspend fun download(start: DownloadItem, claim: Claim, live: (Live) -> Unit) {
         val id = start.id
         var item = start
+        leftover(id)?.deleteRecursively()
         val dir = saveDir(id).apply { mkdirs() }
         var hashes: Set<String> = claim.hashes
         synchronized(lock) {
@@ -350,19 +371,19 @@ class TorrentEngine(
                 status = Status.DONE,
                 target = if (count == 1) first?.target else null,
                 shownPath = when {
-                    folder == null && android.os.Build.VERSION.SDK_INT < 29 -> dir.absolutePath
+                    folder == null && Build.VERSION.SDK_INT < 29 -> dir.absolutePath
                     count == 1 -> first?.shownPath
                     else -> Output.folderLabel(folder) + "/" + listOfNotNull(base, name).joinToString("/")
                 },
                 downloaded = it.size.coerceAtLeast(0),
                 finishedAt = System.currentTimeMillis(),
-                exported = folder != null || android.os.Build.VERSION.SDK_INT >= 29,
+                exported = folder != null || Build.VERSION.SDK_INT >= 29,
                 error = null,
             )
         }
         synchronized(lock) {
             val h = find(hashes)
-            if (!seed && (folder != null || android.os.Build.VERSION.SDK_INT >= 29)) {
+            if (!seed && (folder != null || Build.VERSION.SDK_INT >= 29)) {
                 h?.let { session?.remove(it) }
                 dir.deleteRecursively()
             } else if (!seed) {
@@ -397,6 +418,7 @@ class TorrentEngine(
                 if (savePath(h) == saveDir(item.id).absolutePath) session?.remove(h, SessionHandle.DELETE_FILES) else session?.remove(h)
             }
         }
+        leftover(item.id)?.deleteRecursively()
         saveDir(item.id).deleteRecursively()
         if (!keepTorrentFile) item.torrentFile?.let { File(it).delete() }
         stopIfIdle()

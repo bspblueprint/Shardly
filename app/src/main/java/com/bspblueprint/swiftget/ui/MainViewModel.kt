@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bspblueprint.swiftget.BuildConfig
+import com.bspblueprint.swiftget.CrashReport
 import com.bspblueprint.swiftget.ShardlyApp
 import com.bspblueprint.swiftget.data.AppSettings
 import com.bspblueprint.swiftget.data.DownloadEngine
@@ -48,6 +49,10 @@ data class UiState(
     val message: String? = null,
     val detailsId: Long? = null,
     val showSettings: Boolean = false,
+    /** The crash report to show, after Shardly closed by itself or from About. */
+    val crashReport: String? = null,
+    /** True when there is an old crash report to open from About. */
+    val hasCrashReport: Boolean = false,
     // Updates
     val update: UpdateStatus = UpdateStatus(),
     val latest: ReleaseInfo? = null,
@@ -69,7 +74,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val live = engine.live
     val settings: StateFlow<AppSettings> = engine.store.settings
 
-    private val _ui = MutableStateFlow(UiState(update = updater.status()))
+    private val _ui = MutableStateFlow(
+        UiState(update = updater.status(), crashReport = swift.crashReport, hasCrashReport = CrashReport.last(app) != null),
+    )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     init {
@@ -81,6 +88,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFilter(f: Filter) = _ui.update { it.copy(filter = f) }
     fun say(text: String?) = _ui.update { it.copy(message = text) }
+
+    fun showCrashReport() = _ui.update { it.copy(crashReport = CrashReport.last(getApplication())) }
+    fun closeCrashReport() {
+        swift.crashReport = null
+        _ui.update { it.copy(crashReport = null) }
+    }
 
     // ---- Adding ----
 

@@ -100,6 +100,7 @@ class SettingsActions(
     val install: () -> Unit = {},
     val saveToken: (String) -> Unit = {},
     val clearToken: () -> Unit = {},
+    val showCrashReport: () -> Unit = {},
 )
 
 fun MainViewModel.settingsActions() = SettingsActions(
@@ -111,6 +112,7 @@ fun MainViewModel.settingsActions() = SettingsActions(
     install = this::install,
     saveToken = this::saveToken,
     clearToken = this::clearToken,
+    showCrashReport = this::showCrashReport,
 )
 
 private const val DEVELOPER = "Karunakaran Radhakrishnan"
@@ -223,6 +225,10 @@ fun SettingsScreen(
             }
             Group("About") {
                 LinkRow(Icons.Outlined.Info, "About ${Brand.NAME}", "Version ${BuildConfig.VERSION_NAME} · developer, source code, licences") { about = true }
+                if (ui.hasCrashReport) {
+                    Divider()
+                    LinkRow(Icons.Outlined.Info, "Last crash report", "From the last time ${Brand.NAME} closed by itself") { actions.showCrashReport() }
+                }
             }
             Spacer(Modifier.height(Space.xl))
         }
