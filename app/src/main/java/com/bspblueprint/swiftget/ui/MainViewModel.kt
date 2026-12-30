@@ -222,6 +222,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearFinished() = engine.clearFinished()
     fun showDetails(id: Long?) = _ui.update { it.copy(detailsId = id) }
 
+    /** Drops a torrent's peers and connects again; the download stays. */
+    fun reconnect(id: Long) = viewModelScope.launch {
+        val done = withContext(Dispatchers.IO) { engine.torrents.reconnect(id) }
+        say(if (done) "Reconnecting to peers. Your download stays." else "There are no connections to reset right now")
+    }
+
     // ---- Entry menu ----
 
     fun askRemove(id: Long?) = _ui.update { it.copy(removeId = id) }

@@ -274,10 +274,35 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope, cl
             store.update(id) { it.copy(status = Status.QUEUED, parts = emptyList(), downloaded = 0, target = null, size = -1, error = null, finishedAt = 0) }
         } else {
             torrents.remove(item, keepTorrentFile = true)
-            store.update(id) { it.copy(status = Status.QUEUED, downloaded = 0, error = null, finishedAt = 0, exported = false, files = emptyList(), infoHash = if (it.torrentFile != null) it.infoHash else null) }
+            store.update(id) { it.copy(status = Status.QUEUED, downloaded = 0, uploaded = 0, activeSeconds = 0, seedingSeconds = 0, error = null, finishedAt = 0, exported = false, files = emptyList(), infoHash = if (it.torrentFile != null) it.infoHash else null) }
         }
         schedule()
     }
+
+    // ---- Torrent choices ----
+
+    private fun editTorrent(id: Long, change: (DownloadItem) -> DownloadItem) {
+        store.update(id) { if (it.kind == Kind.TORRENT) change(it) else it }
+        store.flush()
+        scope.launch(Dispatchers.IO) { torrents.applyChoices(id) }
+    }
+
+    /** Which files to fetch and how much each is wanted ([FilePriority]). At least one stays wanted. */
+    fun setFilePriorities(id: Long, priorities: Map<Int, Int>) = editTorrent(id) { item ->
+        val kept = priorities.filterValues { it != FilePriority.NORMAL }
+        if (item.files.isNotEmpty() && item.files.all { kept[it.index] == FilePriority.SKIP }) return@editTorrent item
+        // The size shown is what is chosen, also while the torrent is paused.
+        val chosen = item.files.filter { kept[it.index] != FilePriority.SKIP }
+        if (item.files.isEmpty()) item.copy(filePriorities = kept)
+        else item.copy(filePriorities = kept, size = chosen.sumOf { it.size }, downloaded = chosen.sumOf { it.done })
+    }
+
+    fun setDownloadOrder(id: Long, sequential: Boolean, edgesFirst: Boolean) =
+        editTorrent(id) { it.copy(sequential = sequential, edgesFirst = edgesFirst) }
+
+    /** Bytes a second, 0 for no limit. */
+    fun setSpeedLimits(id: Long, down: Int, up: Int) =
+        editTorrent(id) { it.copy(downLimit = down.coerceAtLeast(0), upLimit = up.coerceAtLeast(0)) }
 
     fun pauseAll() = store.items.value.filter { it.active }.forEach { pause(it.id) }
 

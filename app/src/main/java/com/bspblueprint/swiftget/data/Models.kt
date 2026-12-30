@@ -20,9 +20,17 @@ data class Part(val start: Long, val end: Long, val done: Long = 0L) {
     val finished: Boolean get() = done >= length
 }
 
-/** One torrent file, for the details page. */
+/** One torrent file, for the Files tab. [index] is its place in the torrent, which choices are kept by. */
 @Serializable
-data class TorrentFile(val path: String, val size: Long, val done: Long = 0L)
+data class TorrentFile(val path: String, val size: Long, val done: Long = 0L, val index: Int = -1)
+
+/** How much a torrent file is wanted: the engine's own priority numbers. */
+object FilePriority {
+    const val SKIP = 0
+    const val LOW = 1
+    const val NORMAL = 4
+    const val HIGH = 7
+}
 
 @Serializable
 data class DownloadItem(
@@ -74,7 +82,21 @@ data class DownloadItem(
     val useProxy: Boolean = false,
     /** Save with a leading dot, so galleries and most file lists don't show it. */
     val hidden: Boolean = false,
+    /** Torrent files that aren't at normal priority, by [TorrentFile.index]. See [FilePriority]. */
+    val filePriorities: Map<Int, Int> = emptyMap(),
+    /** Download a torrent's pieces in order, start to end. */
+    val sequential: Boolean = false,
+    /** Fetch the first and last piece of each file before the rest. */
+    val edgesFirst: Boolean = false,
+    /** Speed limits for this torrent in bytes a second; 0 = no limit. */
+    val downLimit: Int = 0,
+    val upLimit: Int = 0,
+    /** Time this torrent has been running, and sharing after it finished. */
+    val activeSeconds: Long = 0L,
+    val seedingSeconds: Long = 0L,
 ) {
+    fun priorityOf(file: Int): Int = filePriorities[file] ?: FilePriority.NORMAL
+
     val progress: Float get() = if (size > 0) (downloaded.toFloat() / size).coerceIn(0f, 1f) else 0f
     val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
 }
@@ -140,6 +162,7 @@ data class PeerLine(val address: String, val app: String, val down: Long, val up
 /** A running torrent's numbers, read once a second. -1 means not known. */
 data class TorrentStats(
     val upSpeed: Long = 0L,
+    val downSpeed: Long = 0L,
     val peers: Int = 0,
     val seeds: Int = 0,
     /** Seeds and downloaders the trackers say exist, connected or not. */
@@ -157,6 +180,20 @@ data class TorrentStats(
     val downloadedTotal: Long = 0L,
     val uploadedTotal: Long = 0L,
     val activeSeconds: Long = 0L,
+    val seedingSeconds: Long = 0L,
     val trackers: List<TrackerState> = emptyList(),
+    /** The connected peers, busiest first. */
     val topPeers: List<PeerLine> = emptyList(),
+    /** The other ways of finding peers, in words: "Working", "Off (private torrent)" and so on. */
+    val dht: String = "",
+    val lsd: String = "",
+    val pex: String = "",
+    /** What the chosen files add up to, and how much of that is here. */
+    val wanted: Long = 0L,
+    val done: Long = 0L,
+    /** Stopped inside the engine, for example while sharing is off. */
+    val paused: Boolean = false,
+    val seeding: Boolean = false,
+    val checking: Boolean = false,
+    val hasMetadata: Boolean = false,
 )

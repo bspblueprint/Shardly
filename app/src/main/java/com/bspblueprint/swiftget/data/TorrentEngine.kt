@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.FileStorage
 import org.libtorrent4j.InfoHash
+import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -54,6 +55,10 @@ class TorrentEngine(
     private val lock = Any()
     /** What the running engine was last told about the network. */
     private var applied: Protection? = null
+
+    /** The upload and time totals a torrent had when the engine took it on; the engine counts from zero. */
+    private class Carried(val uploaded: Long, val active: Long, val seeding: Long)
+    private val carried = HashMap<Long, Carried>()
 
     /** Which torrent each running entry is using, so two entries never work on the same one. */
     private class Claim(var hashes: Set<String>)
@@ -208,6 +213,95 @@ class TorrentEngine(
         Unit
     }
 
+    /** The engine's torrent for this entry, only if this entry's folder is the one it writes to. */
+    private fun ownHandle(item: DownloadItem): TorrentHandle? =
+        find(hashesOf(item))?.takeIf { savePath(it) == saveDir(item.id).absolutePath }
+
+    /** Passes the entry's file choices, download order and speed limits to a torrent the engine has. */
+    fun applyChoices(id: Long) = synchronized(lock) {
+        val item = store.get(id) ?: return@synchronized
+        ownHandle(item)?.let { apply(it, item) }
+        Unit
+    }
+
+    /** The priority each file of [info] should have, pad files included. */
+    private fun wantedPriorities(info: TorrentInfo, item: DownloadItem): Array<Priority> =
+        Array(info.files().numFiles()) { Priority.fromSwig(item.priorityOf(it)) }
+
+    private fun samePriorities(h: TorrentHandle, item: DownloadItem): Boolean {
+        val info = h.torrentFile() ?: return false
+        val now = h.filePriorities()
+        val fs = info.files()
+        return (0 until fs.numFiles()).all { isPad(fs, it) || (now.getOrNull(it)?.swig()?.toInt() ?: FilePriority.NORMAL) == item.priorityOf(it) }
+    }
+
+    /**
+     * Makes the engine match what the entry asks for. Safe to call again and again: the engine
+     * takes a moment over file priorities and resets piece priorities when it does, so the
+     * running torrent repeats this every second.
+     */
+    private fun apply(h: TorrentHandle, item: DownloadItem) {
+        if (h.downloadLimit.coerceAtLeast(0) != item.downLimit) h.downloadLimit = item.downLimit
+        if (h.uploadLimit.coerceAtLeast(0) != item.upLimit) h.uploadLimit = item.upLimit
+        val sequential = h.flags.and_(TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero()
+        if (sequential != item.sequential) {
+            if (item.sequential) h.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD) else h.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        }
+        val info = h.torrentFile() ?: return
+        if (!samePriorities(h, item)) {
+            h.prioritizeFiles(wantedPriorities(info, item))
+            return // The piece priorities follow once the engine has taken these.
+        }
+        // The first and last piece of every wanted file, at top priority or back at their file's.
+        val fs = info.files()
+        val edges = HashMap<Int, Int>()
+        for (i in 0 until fs.numFiles()) {
+            val priority = item.priorityOf(i)
+            if (priority == FilePriority.SKIP || isPad(fs, i) || fs.fileSize(i) == 0L) continue
+            for (piece in listOf(fs.pieceIndexAtFile(i), fs.lastPieceIndexAtFile(i))) {
+                edges[piece] = maxOf(edges[piece] ?: 0, priority)
+            }
+        }
+        val pieces = h.piecePriorities()
+        var changed = false
+        for ((piece, own) in edges) {
+            if (piece !in pieces.indices) continue
+            val target = if (item.edgesFirst) FilePriority.HIGH else own
+            // Pieces already here report their priority too, so this settles after one pass.
+            if (pieces[piece].swig().toInt() != target) {
+                pieces[piece] = Priority.fromSwig(target)
+                changed = true
+            }
+        }
+        if (changed) h.prioritizePieces(pieces)
+    }
+
+    /**
+     * Drops every connection to other peers and looks for them afresh. What has been downloaded
+     * stays. False when there is nothing running to reconnect.
+     */
+    fun reconnect(id: Long): Boolean = synchronized(lock) {
+        val item = store.get(id) ?: return@synchronized false
+        val h = ownHandle(item) ?: return@synchronized false
+        if (applied?.blocked == true || h.isPausedNow()) return@synchronized false
+        h.pause()
+        // Forgets the peers it knew, so none is left waiting out a retry delay.
+        h.swig().clear_peers()
+        h.resume()
+        h.forceReannounce(0, -1, TorrentHandle.IGNORE_MIN_INTERVAL)
+        h.forceDHTAnnounce()
+        h.forceLSDAnnounce()
+        true
+    }
+
+    private fun TorrentHandle.isPausedNow() = flags.and_(TorrentFlags.PAUSED).non_zero()
+
+    /** What the engine knows about this entry's torrent right now; null when it isn't in the engine. */
+    fun stats(id: Long): TorrentStats? = synchronized(lock) {
+        val item = store.get(id) ?: return@synchronized null
+        ownHandle(item)?.let { read(it, id, 0).stats }
+    }
+
     /** Runs one torrent until it is complete. A pause cancels the coroutine. */
     suspend fun run(id: Long, awaitNetwork: suspend () -> Unit, live: (Live) -> Unit) = withContext(Dispatchers.IO) {
         awaitNetwork()
@@ -241,6 +335,7 @@ class TorrentEngine(
                 existing = null
             }
             if (existing == null) {
+                carried[id] = Carried(item.uploaded, item.activeSeconds, item.seedingSeconds)
                 val file = item.torrentFile?.let { File(it) }?.takeIf { it.isFile }
                 if (file != null) {
                     addFromFile(s, file, dir)
@@ -272,7 +367,8 @@ class TorrentEngine(
                         store.get(id)?.let { addSources(handle, it.url) }
                         started = true
                     }
-                    read(handle, ticks)
+                    store.get(id)?.let { apply(handle, it) }
+                    read(handle, id, ticks)
                 }
                 if (tick == null) {
                     if (++missing > 120) throw DownloadFailed("The torrent engine couldn't add this torrent")
@@ -295,6 +391,8 @@ class TorrentEngine(
                         peers = tick.stats.peers,
                         seeds = tick.stats.seeds,
                         uploaded = tick.stats.uploadedTotal,
+                        activeSeconds = tick.stats.activeSeconds,
+                        seedingSeconds = tick.stats.seedingSeconds,
                         files = tick.files,
                         altHashes = (it.altHashes + tick.hashes).distinct(),
                     )
@@ -320,7 +418,7 @@ class TorrentEngine(
     )
 
     /** One reading of a torrent. Call with [lock] held. */
-    private fun read(handle: TorrentHandle, tick: Int): Tick {
+    private fun read(handle: TorrentHandle, id: Long, tick: Int): Tick {
         val st: TorrentStatus = handle.status(
             TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_PIECES).or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES),
         )
@@ -331,7 +429,7 @@ class TorrentEngine(
         val pieces = info?.numPieces() ?: 0
         val bits = st.pieces()
         val map = if (pieces > 0 && bits.size() >= pieces) pieceMap(pieces) { bits.getBit(it) } else emptyList()
-        val trackers = handle.trackers().take(12).map { t ->
+        val trackers = handle.trackers().take(30).map { t ->
             // One answer per network (IPv4 and IPv6, say); one of them still trying or working is enough.
             val ends = t.endpoints().map { it.infohashV1() }
             val problem = ends.firstOrNull { it.fails() > 0 && it.message().isNotBlank() }?.message()
@@ -348,9 +446,34 @@ class TorrentEngine(
         val peers = handle.peerInfo()
             .map { PeerLine(it.ip() ?: "", it.client() ?: "", it.downSpeed().toLong(), it.upSpeed().toLong(), it.progress()) }
             .sortedByDescending { it.down + it.up }
-            .take(5)
+            .take(50)
+        val before = carried[id]
+        val private = info?.isPrivate == true
+        val s = session
+        val protection = applied
+        fun discovery(on: () -> String) = when {
+            private -> "Off (private torrent)"
+            protection?.blocked == true -> "Waiting for a VPN"
+            else -> on()
+        }
         val stats = TorrentStats(
             upSpeed = st.uploadPayloadRate().toLong(),
+            downSpeed = st.downloadPayloadRate().toLong(),
+            dht = discovery {
+                when {
+                    s == null || !s.isDhtRunning -> "Off"
+                    s.dhtNodes() > 0 -> "Working (${s.dhtNodes()} nodes)"
+                    else -> "Looking for nodes…"
+                }
+            },
+            lsd = discovery { if (protection?.vpnOnly == true) "Off while VPN only is on" else "On" },
+            pex = discovery { "On" },
+            wanted = st.totalWanted(),
+            done = st.totalWantedDone(),
+            paused = handle.isPausedNow(),
+            seeding = st.state() == TorrentStatus.State.SEEDING || st.state() == TorrentStatus.State.FINISHED,
+            checking = st.state() == TorrentStatus.State.CHECKING_FILES || st.state() == TorrentStatus.State.CHECKING_RESUME_DATA,
+            hasMetadata = meta,
             peers = st.numPeers(),
             seeds = st.numSeeds(),
             swarmSeeds = st.numComplete(),
@@ -362,8 +485,9 @@ class TorrentEngine(
             pieceMap = map,
             copies = if (st.state() == TorrentStatus.State.DOWNLOADING) st.distributedCopies() else -1f,
             downloadedTotal = st.allTimeDownload(),
-            uploadedTotal = st.allTimeUpload(),
-            activeSeconds = st.activeDuration() / 1000,
+            uploadedTotal = (before?.uploaded ?: 0L) + st.allTimeUpload(),
+            activeSeconds = (before?.active ?: 0L) + st.activeDuration() / 1000,
+            seedingSeconds = (before?.seeding ?: 0L) + st.seedingDuration() / 1000,
             trackers = trackers,
             topPeers = peers,
         )
@@ -384,7 +508,9 @@ class TorrentEngine(
             speed = st.downloadPayloadRate().toLong(),
             note = note,
             error = st.errorCode().let { if (it.isError) it.message else null },
-            complete = meta && (st.isFinished || st.isSeeding) && st.totalWanted() > 0 && st.totalWantedDone() >= st.totalWanted(),
+            // Not before the engine has taken a change of files, or it could finish on the old choice.
+            complete = meta && (st.isFinished || st.isSeeding) && st.totalWanted() > 0 && st.totalWantedDone() >= st.totalWanted() &&
+                store.get(id)?.let { samePriorities(handle, it) } != false,
             files = files,
             hashes = if (meta) info?.let { hex(it.infoHashes()) }.orEmpty() else emptyList(),
             stats = stats,
@@ -396,7 +522,7 @@ class TorrentEngine(
         val progress = runCatching { h.fileProgress() }.getOrNull()
         return (0 until fs.numFiles()).mapNotNull { i ->
             if (isPad(fs, i)) null
-            else TorrentFile(fs.filePath(i), fs.fileSize(i), progress?.getOrNull(i) ?: 0L)
+            else TorrentFile(fs.filePath(i), fs.fileSize(i), progress?.getOrNull(i) ?: 0L, i)
         }
     }
 
@@ -413,7 +539,10 @@ class TorrentEngine(
             // Stop sharing now, not after the copying.
             if (!store.settings.value.seedAfterDone) h.pause()
             val fs = h.torrentFile()?.files()
-            val paths = if (fs == null) emptyList() else (0 until fs.numFiles()).filterNot { isPad(fs, it) }.map { fs.filePath(it) }
+            // Skipped files stay out, even if part of one was fetched before it was skipped.
+            val paths = if (fs == null) emptyList() else (0 until fs.numFiles())
+                .filterNot { isPad(fs, it) || item.priorityOf(it) == FilePriority.SKIP }
+                .map { fs.filePath(it) }
             (h.torrentFile()?.name() ?: item.fileName) to paths
         }
         var first: Output.Target? = null

@@ -291,6 +291,104 @@ class TorrentEngineTest {
         assertFalse(Protection(false, false, emptyList()).blocked)
     }
 
+    private fun Phone.index(name: String): Int {
+        val files = TorrentInfo(torrent).files()
+        return (0 until files.numFiles()).first { files.filePath(it).endsWith(name) }
+    }
+
+    @Test
+    fun skippedFileIsNotFetchedOrCopiedOut() {
+        val phone = phone()
+        val item = phone.addFile()
+        val skipped = phone.index("two.bin")
+        phone.store.update(item.id) { it.copy(filePriorities = mapOf(skipped to FilePriority.SKIP)) }
+        phone.download(item)
+        val done = phone.store.get(item.id)!!
+        assertEquals(Status.DONE, done.status)
+        assertEquals(600_000L, done.size)
+        // Only one file was copied out, so the entry opens that one.
+        assertTrue("copied ${done.target}", done.target!!.endsWith("one.bin"))
+        assertArrayEquals(File(pack, "one.bin").readBytes(), File(phone.engine.saveDir(item.id), "Test pack/one.bin").readBytes())
+    }
+
+    @Test
+    fun choicesReachARunningTorrentAndCanBeChanged() {
+        val phone = phone()
+        seeder.pause() // Nobody to download from yet, so the torrent stays running.
+        val item = phone.addFile()
+        val job = phone.start(item)
+        waitFor("the file list") { phone.store.get(item.id)!!.files.size == 2 }
+        val two = phone.index("two.bin")
+        phone.store.update(item.id) {
+            it.copy(
+                filePriorities = mapOf(two to FilePriority.SKIP), sequential = true, edgesFirst = true,
+                downLimit = 500 * 1024, upLimit = 100 * 1024,
+            )
+        }
+        phone.engine.applyChoices(item.id)
+        waitFor("the smaller size") { phone.store.get(item.id)!!.size == 600_000L }
+        // Ticked again, everything is wanted once more.
+        phone.store.update(item.id) { it.copy(filePriorities = mapOf(two to FilePriority.HIGH), edgesFirst = false) }
+        phone.engine.applyChoices(item.id)
+        waitFor("the full size") { phone.store.get(item.id)!!.size == 1_000_000L }
+        seeder.resume()
+        runBlocking { withTimeout(60_000) { job.await() } }
+        phone.assertSameFiles(item)
+        // Two files copied out: the entry points to their folder, not to one of them.
+        assertEquals(null, phone.store.get(item.id)!!.target)
+    }
+
+    @Test
+    fun speedLimitSlowsTheDownloadUntilItIsLifted() {
+        val phone = phone()
+        val item = phone.addFile()
+        phone.store.update(item.id) { it.copy(downLimit = 50 * 1024) }
+        val job = phone.start(item)
+        Thread.sleep(6000)
+        // A megabyte at 50 KB a second takes about 20 seconds.
+        assertTrue("limit ignored", job.isActive)
+        val part = phone.store.get(item.id)!!.downloaded
+        assertTrue("got $part bytes in 6 s", part < 700_000)
+        phone.store.update(item.id) { it.copy(downLimit = 0) }
+        phone.engine.applyChoices(item.id)
+        runBlocking { withTimeout(10_000) { job.await() } }
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun resettingPeerConnectionsKeepsTheDownloadAndReconnects() {
+        val phone = phone()
+        val item = phone.addFile()
+        assertFalse("nothing running yet", phone.engine.reconnect(item.id))
+        phone.store.update(item.id) { it.copy(status = Status.RUNNING, downLimit = 50 * 1024) }
+        val job = phone.start(item)
+        waitFor("some of the download") { phone.store.get(item.id)!!.downloaded > 100_000 }
+        val before = phone.store.get(item.id)!!.downloaded
+        assertTrue(phone.engine.reconnect(item.id))
+        waitFor("a peer again") { (phone.engine.stats(item.id)?.peers ?: 0) > 0 }
+        val after = phone.engine.stats(item.id)!!
+        assertTrue("lost what was downloaded: $before then ${after.done}", after.done >= before)
+        waitFor("more of the download") { phone.store.get(item.id)!!.downloaded > before + 50_000 }
+        phone.store.update(item.id) { it.copy(downLimit = 0) }
+        phone.engine.applyChoices(item.id)
+        runBlocking { withTimeout(60_000) { job.await() } }
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun totalsCarryOnFromEarlierRuns() {
+        val phone = phone()
+        phone.store.editSettings { it.copy(seedAfterDone = true) }
+        val item = phone.addFile()
+        phone.store.update(item.id) { it.copy(uploaded = 5_000_000, activeSeconds = 3600) }
+        phone.download(item)
+        val done = phone.store.get(item.id)!!
+        assertTrue("uploaded ${done.uploaded}", done.uploaded >= 5_000_000)
+        assertTrue("active ${done.activeSeconds}", done.activeSeconds >= 3600)
+        val stats = phone.engine.stats(item.id)!!
+        assertTrue(stats.uploadedTotal >= 5_000_000)
+    }
+
     @Test
     fun pieceMapSqueezesPiecesIntoCells() {
         assertEquals(listOf(1f, 0f, 1f), TorrentEngine.pieceMap(3) { it != 1 })
