@@ -35,10 +35,12 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Update
@@ -197,11 +199,24 @@ fun SettingsScreen(
             Note("Downloaded files are kept apart from ${Brand.NAME}'s own data (the list, settings and unfinished torrent pieces), which stays in the app's private storage.")
             Group("Torrents") {
                 SwitchRow(
+                    Icons.Outlined.Shield, "Torrents only over a VPN",
+                    "They wait while no VPN is connected",
+                    settings.vpnOnlyTorrents,
+                ) { on -> edit { it.copy(vpnOnlyTorrents = on) } }
+                Divider()
+                SwitchRow(
+                    Icons.Outlined.Lock, "Require encryption",
+                    "Only connect to peers that encrypt. You may find fewer",
+                    settings.encryptedTorrents,
+                ) { on -> edit { it.copy(encryptedTorrents = on) } }
+                Divider()
+                SwitchRow(
                     Icons.Outlined.Hub, "Keep sharing finished torrents",
-                    "Uses data and battery while ${Brand.NAME} is open",
+                    "Off: sharing stops as soon as a download finishes",
                     settings.seedAfterDone,
                 ) { on -> edit { it.copy(seedAfterDone = on) } }
             }
+            Note("${Brand.NAME} has no VPN of its own, so connect one with a VPN app. Without it, everyone sharing a torrent with you can see your IP address, even with encryption on.")
             Group("Appearance") {
                 LinkRow(Icons.Outlined.DarkMode, "Theme", themeLabel(settings.theme)) { dialog = "theme" }
                 if (Build.VERSION.SDK_INT >= 31) {

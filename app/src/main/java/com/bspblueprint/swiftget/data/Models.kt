@@ -88,6 +88,10 @@ data class AppSettings(
     val wifiOnly: Boolean = false,
     /** Keep sharing a finished torrent with others (seeding). Off saves data and battery. */
     val seedAfterDone: Boolean = false,
+    /** Torrents wait unless the phone is using a VPN. */
+    val vpnOnlyTorrents: Boolean = false,
+    /** Torrents only connect to peers that encrypt. */
+    val encryptedTorrents: Boolean = false,
     /** Check GitHub for a new Shardly build when the app opens. */
     val autoCheckUpdates: Boolean = true,
     /** Default save folder the user picked (Android folder address); null = Download/Shardly. */

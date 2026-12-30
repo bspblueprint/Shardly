@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
@@ -23,6 +25,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,7 +46,7 @@ import java.util.concurrent.TimeUnit
 class DownloadEngine(private val context: Context, val scope: CoroutineScope, closedByItself: Boolean = false) {
     val store = Store(context.filesDir, scope)
     val output = Output(context)
-    val torrents = TorrentEngine(context, store, output)
+    val torrents = TorrentEngine(context, store, output, vpn = ::vpnAddresses)
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -65,8 +70,45 @@ class DownloadEngine(private val context: Context, val scope: CoroutineScope, cl
             }
         }
         store.flush()
+        watchProtection()
         schedule()
     }
+
+    // ---- Torrent protection ----
+
+    /** Passes network and settings changes on to the torrent engine as they happen. */
+    private fun watchProtection() {
+        scope.launch(Dispatchers.IO) {
+            store.settings.map { Triple(it.vpnOnlyTorrents, it.encryptedTorrents, it.seedAfterDone) }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (_, _, seed) ->
+                    torrents.refreshProtection()
+                    if (!seed) torrents.stopSharing()
+                }
+        }
+        val changed = object : ConnectivityManager.NetworkCallback() {
+            private fun refresh() {
+                scope.launch(Dispatchers.IO) { torrents.refreshProtection() }
+            }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refresh()
+            override fun onLost(network: Network) = refresh()
+        }
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(changed) }
+    }
+
+    /** The addresses of the VPN this app's traffic goes through; empty when there's none. */
+    fun vpnAddresses(): List<String> = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        val network = cm.activeNetwork ?: return emptyList()
+        if (cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return emptyList()
+        cm.getLinkProperties(network)?.linkAddresses.orEmpty()
+            .map { it.address }
+            .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress }
+            .mapNotNull { it.hostAddress?.substringBefore('%') }
+            .sorted()
+    }.getOrDefault(emptyList())
 
     // ---- Adding ----
 

@@ -18,6 +18,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -29,6 +30,7 @@ import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.TorrentBuilder
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -97,7 +99,11 @@ class TorrentEngineTest {
 
     private fun trackerUrl() = "http://127.0.0.1:${tracker.port}/announce"
 
-    private class Phone(val store: Store, val engine: TorrentEngine)
+    private class Phone(val store: Store, val engine: TorrentEngine) {
+        /** The VPN the pretend phone is on; empty for none. On this computer it's just loopback. */
+        @Volatile var vpn: List<String> = emptyList()
+        @Volatile var note: String? = null
+    }
 
     private fun phone(): Phone {
         val home = tmp.newFolder("phone")
@@ -106,8 +112,10 @@ class TorrentEngineTest {
             override fun getExternalFilesDir(type: String?) = File(home, "external").apply { mkdirs() }
         }
         val store = Store(File(home, "files").apply { mkdirs() }, scope)
-        val engine = TorrentEngine(context, store, Output(context)) { localOnly(it, 46891) }
-        return Phone(store, engine)
+        lateinit var phone: Phone
+        val engine = TorrentEngine(context, store, Output(context), vpn = { phone.vpn }) { localOnly(it, 46891) }
+        phone = Phone(store, engine)
+        return phone
     }
 
     private fun Phone.addFile(): DownloadItem {
@@ -181,6 +189,106 @@ class TorrentEngineTest {
         assertEquals("one runs, one is stopped: $results", 1, failures.size)
         assertTrue("got ${failures[0]}", failures[0] is DownloadFailed)
         phone.assertSameFiles(items[results.indexOfFirst { it.isSuccess }])
+    }
+
+    private fun Phone.start(item: DownloadItem) =
+        scope.async(Dispatchers.IO) { engine.run(item.id, {}) { note = it.note } }
+
+    private fun waitFor(what: String, test: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 30_000
+        while (!test() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertTrue("never happened: $what", test())
+    }
+
+    @Test
+    fun vpnOnlyTorrentWaitsUntilThereIsAVpn() {
+        val phone = phone()
+        phone.store.editSettings { it.copy(vpnOnlyTorrents = true) }
+        val item = phone.addFile()
+        val job = phone.start(item)
+        waitFor("the waiting note") { phone.note == TorrentEngine.WAITING_FOR_VPN }
+        Thread.sleep(3000)
+        assertEquals("nothing is downloaded without a VPN", 0L, phone.store.get(item.id)!!.downloaded)
+        phone.vpn = listOf("127.0.0.1")
+        runBlocking { withTimeout(60_000) { job.await() } }
+        assertEquals(Status.DONE, phone.store.get(item.id)!!.status)
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun losingTheVpnHoldsTheTorrentUntilItIsBack() {
+        val phone = phone()
+        phone.store.editSettings { it.copy(vpnOnlyTorrents = true) }
+        phone.vpn = listOf("127.0.0.1")
+        seeder.pause() // Nobody to download from yet, so the torrent is still running when the VPN goes.
+        val item = phone.addFile()
+        val job = phone.start(item)
+        waitFor("the torrent starting") { phone.store.get(item.id)!!.files.isNotEmpty() }
+        phone.vpn = emptyList()
+        waitFor("the waiting note") { phone.note == TorrentEngine.WAITING_FOR_VPN }
+        seeder.resume()
+        Thread.sleep(6000)
+        assertEquals("nothing arrives without the VPN", 0L, phone.store.get(item.id)!!.downloaded)
+        phone.vpn = listOf("127.0.0.1")
+        runBlocking { withTimeout(60_000) { job.await() } }
+        phone.assertSameFiles(item)
+    }
+
+    private fun seederEncryption(policy: settings_pack.enc_policy) {
+        seeder.applySettings(
+            SettingsPack()
+                .setInteger(settings_pack.int_types.out_enc_policy.swigValue(), policy.swigValue())
+                .setInteger(settings_pack.int_types.in_enc_policy.swigValue(), policy.swigValue()),
+        )
+        Thread.sleep(500)
+    }
+
+    @Test
+    fun requiringEncryptionStillDownloadsFromPeersThatEncrypt() {
+        val phone = phone()
+        phone.store.editSettings { it.copy(encryptedTorrents = true) }
+        val item = phone.addFile()
+        phone.download(item)
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun requiringEncryptionRefusesPeersThatDoNot() {
+        seederEncryption(settings_pack.enc_policy.pe_disabled)
+        val phone = phone()
+        phone.store.editSettings { it.copy(encryptedTorrents = true) }
+        val item = phone.addFile()
+        val job = phone.start(item)
+        Thread.sleep(10_000)
+        assertEquals(0L, phone.store.get(item.id)!!.downloaded)
+        assertTrue(job.isActive)
+        // Turning the setting off lets the same torrent use that peer, without restarting it.
+        phone.store.editSettings { it.copy(encryptedTorrents = false) }
+        runBlocking { withTimeout(60_000) { job.await() } }
+        phone.assertSameFiles(item)
+    }
+
+    @Test
+    fun turningSharingOffStopsSharingFinishedTorrents() {
+        val phone = phone()
+        phone.store.editSettings { it.copy(seedAfterDone = true) }
+        val item = phone.addFile()
+        phone.download(item)
+        val hashes = phone.engine.hashesOf(phone.store.get(item.id)!!)
+        assertTrue("still sharing", phone.engine.isInEngine(hashes))
+        phone.store.editSettings { it.copy(seedAfterDone = false) }
+        phone.engine.stopSharing()
+        assertFalse(phone.engine.isInEngine(hashes))
+    }
+
+    @Test
+    fun protectionTiesEveryConnectionToTheVpn() {
+        fun listen(p: Protection) = SettingsPack().also { p.apply(it) }.listenInterfaces()
+        assertEquals("10.8.0.2:6881,[fd00::2]:6881", listen(Protection(true, false, listOf("10.8.0.2", "fd00::2"))))
+        assertEquals("127.0.0.1:6881", listen(Protection(true, false, emptyList())))
+        assertEquals("0.0.0.0:6881,[::]:6881", listen(Protection(false, false, emptyList())))
+        assertTrue(Protection(true, false, emptyList()).blocked)
+        assertFalse(Protection(false, false, emptyList()).blocked)
     }
 
     @Test

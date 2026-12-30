@@ -13,6 +13,7 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
@@ -31,7 +32,8 @@ data class TorrentFileInfo(val name: String, val hash: String, val hashes: List<
  * the app's own folder first, because torrents write pieces all over every file at once; when a
  * torrent is complete its files are copied to Download/Shardly, where other apps see them.
  * Sharing back to others (seeding) stops when the torrent is done, unless Settings says
- * otherwise.
+ * otherwise. Settings can also keep torrents to a VPN and to encrypted connections
+ * ([Protection]).
  *
  * Every call into the engine holds [lock], so a torrent is never removed (or the engine stopped)
  * while another thread is still reading it. Reading a removed torrent closes the whole app.
@@ -40,6 +42,8 @@ class TorrentEngine(
     context: Context,
     private val store: Store,
     private val output: Output,
+    /** The addresses of the VPN the phone is using, empty when there's none. */
+    private val vpn: () -> List<String> = { emptyList() },
     /** Extra engine settings; tests use it to keep the engine on this computer only. */
     private val tune: (SettingsPack) -> Unit = {},
 ) {
@@ -48,6 +52,8 @@ class TorrentEngine(
     val torrentFiles = File(context.filesDir, "torrent-files").apply { mkdirs() }
     private var session: SessionManager? = null
     private val lock = Any()
+    /** What the running engine was last told about the network. */
+    private var applied: Protection? = null
 
     /** Which torrent each running entry is using, so two entries never work on the same one. */
     private class Claim(var hashes: Set<String>)
@@ -62,22 +68,65 @@ class TorrentEngine(
         claims[id] = mine
     }
 
+    /** What Settings and the network call for right now. */
+    private fun protection(): Protection {
+        val s = store.settings.value
+        return Protection(s.vpnOnlyTorrents, s.encryptedTorrents, if (s.vpnOnlyTorrents) vpn() else emptyList())
+    }
+
+    private fun packFor(protection: Protection) = SettingsPack()
+        .activeDownloads(8)
+        .activeSeeds(8)
+        .connectionsLimit(200)
+        .also { pack ->
+            pack.setEnableDht(true)
+            protection.apply(pack)
+            tune(pack)
+        }
+
     private fun session(): SessionManager = synchronized(lock) {
         session ?: SessionManager(false).also { s ->
-            val pack = SettingsPack()
-                .activeDownloads(8)
-                .activeSeeds(8)
-                .connectionsLimit(200)
-            pack.setEnableDht(true)
-            pack.setEnableLsd(true)
-            tune(pack)
+            val protection = protection()
             // Plain reads and writes for the files. The engine's newer disk code, which this build
             // of it uses by default, had several crash bugs that were only fixed after it was built.
-            val params = SessionParams(pack)
+            val params = SessionParams(packFor(protection))
             params.setPosixDiskIO()
             s.start(params)
+            if (protection.blocked) s.pause()
+            applied = protection
             session = s
         }
+    }
+
+    /**
+     * Call when the network or the protection settings change. Reconnects everything under the
+     * new rules, or holds every torrent (downloading or sharing) until a VPN is back.
+     */
+    fun refreshProtection() = synchronized(lock) {
+        val s = session ?: return@synchronized
+        val protection = protection()
+        if (protection == applied) return@synchronized
+        // The new rules first, so nothing sent while pausing can go out the old way.
+        s.applySettings(packFor(protection))
+        // Drops the connections made under the old rules.
+        s.pause()
+        if (!protection.blocked) s.resume()
+        applied = protection
+    }
+
+    /** Whether the engine is working on (or sharing) a torrent with one of these hashes. */
+    fun isInEngine(hashes: Collection<String>): Boolean = synchronized(lock) { find(hashes) != null }
+
+    /** Stops sharing every finished torrent; downloads carry on. */
+    fun stopSharing() {
+        synchronized(lock) {
+            store.items.value.filter { it.kind == Kind.TORRENT && it.status == Status.DONE }.forEach { item ->
+                val hashes = hashesOf(item)
+                val inUse = claims.values.any { c -> c.hashes.any { it in hashes } }
+                if (!inUse) find(hashes)?.let { session?.remove(it) }
+            }
+        }
+        stopIfIdle()
     }
 
     /**
@@ -162,6 +211,11 @@ class TorrentEngine(
     /** Runs one torrent until it is complete. A pause cancels the coroutine. */
     suspend fun run(id: Long, awaitNetwork: suspend () -> Unit, live: (Live) -> Unit) = withContext(Dispatchers.IO) {
         awaitNetwork()
+        // Don't even start the engine while there's no VPN to use.
+        while (protection().blocked) {
+            live(Live(note = WAITING_FOR_VPN))
+            delay(1000)
+        }
         var item = store.get(id) ?: return@withContext
         val claim = Claim(hashesOf(item))
         synchronized(lock) { claim(id, claim) }
@@ -205,9 +259,14 @@ class TorrentEngine(
         var ticks = 0
         try {
             while (true) {
+                // Also done when Android reports a change; this covers a report that's late or missed.
+                refreshProtection()
                 val tick = synchronized(lock) {
                     val handle = find(hashes) ?: return@synchronized null
                     if (!started) {
+                        // Left to manage its own queue, the engine restarts torrents this app has
+                        // paused. The app has its own queue.
+                        handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
                         handle.resume()
                         // A .torrent item that was later given a magnet link: use that link's trackers too.
                         store.get(id)?.let { addSources(handle, it.url) }
@@ -240,7 +299,9 @@ class TorrentEngine(
                         altHashes = (it.altHashes + tick.hashes).distinct(),
                     )
                 }
-                live(Live(speed = tick.speed, note = tick.note, torrent = tick.stats))
+                val blocked = synchronized(lock) { applied?.blocked == true }
+                if (blocked) ticks = 0
+                live(Live(speed = if (blocked) 0 else tick.speed, note = if (blocked) WAITING_FOR_VPN else tick.note, torrent = tick.stats))
                 if (tick.complete) break
                 delay(1000)
             }
@@ -349,6 +410,8 @@ class TorrentEngine(
         // Read what's needed first, so the copying below (which can take long) doesn't hold the lock.
         val (name, paths) = synchronized(lock) {
             val h = find(hashes) ?: return
+            // Stop sharing now, not after the copying.
+            if (!store.settings.value.seedAfterDone) h.pause()
             val fs = h.torrentFile()?.files()
             val paths = if (fs == null) emptyList() else (0 until fs.numFiles()).filterNot { isPad(fs, it) }.map { fs.filePath(it) }
             (h.torrentFile()?.name() ?: item.fileName) to paths
@@ -435,6 +498,7 @@ class TorrentEngine(
     }
 
     companion object {
+        const val WAITING_FOR_VPN = "Waiting for a VPN"
         private const val MAP_CELLS = 120
 
         /** Squeezes [pieces] yes/no pieces into at most [MAP_CELLS] shares, in order. */
